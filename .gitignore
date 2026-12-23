@@ -1,0 +1,12 @@
+# Dependencies & local env secrets
+node_modules/
+.env
+.env.*
+
+# Platform local caches
+.netlify/
+.wrangler/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db

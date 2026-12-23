@@ -1,0 +1,32 @@
+{
+  "name": "AE-20 Live Stage & Studio Suite",
+  "short_name": "AE-20 Stage",
+  "description": "ควบคุม Roland Aerophone AE-20 (Bank U05) ผ่าน Web MIDI, จัดการ Multiple Setlists, ตั้งค่าแป้นเหยียบ MIDI Learn และสร้างไฟล์ .SVD แบบ Offline 100%",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d1017",
+  "theme_color": "#0d1017",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

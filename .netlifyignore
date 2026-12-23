@@ -1,0 +1,5 @@
+*.SVD
+*.svd
+flashdrive/
+functions/
+.DS_Store

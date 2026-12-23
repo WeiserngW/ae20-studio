@@ -1,0 +1,1462 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>AE-20 Live Stage & Studio Suite</title>
+
+  <!-- PWA & iPad Home Screen Support -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0d1017" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AE-20 Stage" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+
+  <!-- Prompt Font (cached by Service Worker for 100% offline use) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="dark-stage stage-locked fit-screen">
+
+<header>
+  <div class="brand">
+    <div class="brand-icon">AE20</div>
+    <div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <h1>AE-20 Live Stage & Studio</h1>
+        <span id="pwaStatusPill" class="pwa-pill hidden">Offline Ready</span>
+      </div>
+      <span>Bank U05 (U05-01 – U05-18) • KeyStage-Style Setlist & .SVD Builder</span>
+    </div>
+  </div>
+
+  <nav class="nav-tabs" aria-label="เมนูหลัก">
+    <button class="nav-tab nav-tab-fav active" data-view="library">★ Favorite เสียง</button>
+    <button class="nav-tab" data-view="editor">แต่งเสียง (Editor)</button>
+    <button class="nav-tab" data-view="ai">✨ AI ผู้ช่วย</button>
+    <button class="nav-tab" data-view="stage">Live Setlist</button>
+    <button class="nav-tab" data-view="midi">แป้นเหยียบ MIDI</button>
+    <button class="nav-tab" data-view="patcher">สร้างไฟล์ .SVD</button>
+  </nav>
+
+  <div class="midi-bar">
+    <!-- Smart 1-Tap Connection Pill (Combines Status Dot + Connect Button) -->
+    <button id="btnConnect" class="smart-connect-btn primary" title="แตะเพื่อเชื่อมต่อ Roland AE-20 ผ่าน Web MIDI">
+      <span id="midiDot" class="dot"></span>
+      <span id="midiText">เชื่อมต่อ AE-20</span>
+    </button>
+    <button id="btnPerformMode" class="perform-launch-btn" title="เข้าสู่โหมดเล่นสดเต็มจอ (ไม่มีแถบด้านบน + มี Live Mixer วิ่งด้านล่าง)">🎤 Perform</button>
+    <button id="btnPanic" class="danger" title="หยุดเสียงค้างทั้งหมด (All Notes Off)">Panic</button>
+    <button id="btnStageLock" title="เปิด/ปิดโหมดแก้ไข (ปิดไว้ = หน้าโล่งสำหรับเล่นสด)">✎ แก้ไข</button>
+
+    <!-- Compact View & MIDI Port Settings Popover (De-clutters Header!) -->
+    <div class="view-popover-wrap">
+      <button type="button" id="btnViewPopover" class="view-popover-trigger" aria-label="ตั้งค่ามุมมองและพอร์ต MIDI" title="ตั้งค่ามุมมอง (มืด/สว่าง, พอดีจอ, iPhone, พอร์ต MIDI)">⚙</button>
+      <div id="viewPopoverMenu" class="view-popover-menu hidden" role="menu">
+        <div class="vp-title">มุมมองและการเชื่อมต่อ</div>
+        <div class="vp-row">
+          <button type="button" id="btnDarkStage" class="vp-btn" title="สลับโหมดเวทีมืด / สว่าง">🌙 มืด</button>
+          <button type="button" id="btnFitScreen" class="vp-btn" title="ย่อหน้า Favorite ให้พอดี 1 จอ iPad แนวนอน">📱 พอดีจอ</button>
+          <button type="button" id="btnIphoneMode" class="vp-btn" title="โหมด iPhone 3 คอลัมน์">📱 iPhone</button>
+        </div>
+        <label class="vp-label" for="midiOutSelect">พอร์ต MIDI Out:</label>
+        <select id="midiOutSelect" class="vp-select" aria-label="เลือก MIDI Out">
+          <option value="">-- เลือก MIDI Out --</option>
+        </select>
+        <div class="vp-divider"></div>
+        <div class="vp-title" style="display:flex; justify-content:space-between; align-items:center;">
+          <span>☁️ Cloud Sync (ข้ามเครื่อง)</span>
+          <span id="cloudSyncStatusBadge" style="font-size:10px; font-weight:600; color:var(--success);">พร้อมซิงก์</span>
+        </div>
+        <div class="vp-sync-row">
+          <input type="text" id="cloudSyncProfileInput" class="vp-input" value="weiserng-ae20" placeholder="ชื่อรหัสซิงก์" aria-label="รหัส Cloud Sync" />
+          <button type="button" id="btnCloudSyncNow" class="vp-btn primary" style="white-space:nowrap;">☁️ ซิงก์</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- 1-TAP CONNECTION HELPER BANNER (Auto-hides when AE-20 is connected) -->
+<div id="midiQuickBanner" class="midi-quick-banner">
+  <div class="midi-quick-info">
+    <strong>เชื่อมต่อ Roland AE-20 แบบเร็ว (Auto-Reconnect + Live SysEx)</strong>
+    <span>เสียบสาย USB-C หรือต่อ Bluetooth MIDI (บน iPad ใช้ Web MIDI Browser / Bluefy) แล้วแตะปุ่มด้านขวา เพื่อซิงก์ชื่อเสียงจริงจากเครื่องแบบ Real-Time</span>
+  </div>
+  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+    <button id="btnQuickConnect" class="primary" style="min-height:40px; padding:8px 18px;">แตะเพื่อเชื่อมต่อ AE-20</button>
+    <button id="btnDismissBanner" style="min-height:40px; padding:8px 12px;">ซ่อน</button>
+  </div>
+</div>
+
+<!-- LIVE AE-20 HARDWARE SYNC BAR (Shows real-time Scene Name, Slot & Battery via SysEx) -->
+<div id="ae20LiveBar" class="ae20-live-bar hidden">
+  <div class="ae20-live-left">
+    <span class="live-tag">LIVE AE-20</span>
+    <span id="liveAe20Slot" class="live-slot-badge">--</span>
+    <strong id="liveAe20Name" class="live-scene-name">กำลังอ่านชื่อเสียงจากเครื่อง...</strong>
+    <span id="liveAe20Midi" class="live-midi-meta"></span>
+    <span id="liveAe20Battery" class="live-battery hidden">🔋 --</span>
+  </div>
+  <div class="ae20-live-actions">
+    <button id="btnReadAe20Now" title="ส่ง SysEx ขออ่านชื่อเสียงปัจจุบันจากเครื่อง AE-20">🔄 อ่านเสียงปัจจุบัน</button>
+    <button id="btnCaptureToFav" class="primary" title="บันทึกเสียงที่กำลังเปิดอยู่บน AE-20 ลงหน้า Favorite ทันที">★ บันทึกเสียงนี้ลง Favorite</button>
+  </div>
+</div>
+
+<main class="container">
+  <!-- VIEW 1: LIVE STAGE SETLIST -->
+  <section id="view-stage" class="stage-grid hidden">
+    <div class="panel">
+      <!-- Multiple Setlists Switcher -->
+      <div class="setlist-switcher">
+        <div class="panel-title" style="margin-bottom:0;">
+          <span>เลือกเซ็ตลิสต์ (Multiple Setlists)</span>
+          <span id="setlistCountBadge" style="font-size:11.5px; font-weight:500;">0 เพลง</span>
+        </div>
+        <div class="setlist-select-row">
+          <select id="setlistSelect" aria-label="เลือกเซ็ตลิสต์"></select>
+        </div>
+        <div class="setlist-toolbar">
+          <button id="btnNewSetlist" class="primary">+ เซ็ตใหม่</button>
+          <button id="btnRenameSetlist">เปลี่ยนชื่อ</button>
+          <button id="btnDeleteSetlist" class="danger">ลบเซ็ต</button>
+          <button id="btnExportJson" title="ส่งออกเซ็ตลิสต์และการตั้งค่าเป็นไฟล์ .json">Export .json</button>
+          <button id="btnImportJson" title="นำเข้าเซ็ตลิสต์จากไฟล์ .json">Import .json</button>
+          <input type="file" id="importJsonInput" accept=".json,application/json" hidden />
+        </div>
+      </div>
+
+      <div class="panel-title">
+        <span>คิวเพลงในเซ็ตนี้</span>
+        <div style="display:flex; gap:6px;">
+          <button id="btnAddSong" class="icon-btn primary" style="padding:5px 10px;">+ เพิ่มเพลง</button>
+          <button id="btnResetSetlist" class="icon-btn" style="padding:5px 10px;">รีเซ็ตค่าเริ่ม</button>
+        </div>
+      </div>
+
+      <div class="setlist-items" id="setlistContainer"></div>
+    </div>
+
+    <div class="stage-hero">
+      <div class="hero-top">
+        <div>
+          <div class="hero-badges">
+            <span class="bank-badge" id="heroSlotBadge">U05-01 • MSB:85 LSB:4 PC:0</span>
+            <span class="setlist-badge" id="heroSetlistBadge">วง A • เพลง 1 / 7</span>
+            <button type="button" id="btnTapTempo" class="bpm-pill" title="แตะเพื่อ Tap Tempo หรือเปิดไฟกะพริบจังหวะ">
+              <span class="bpm-dot" id="bpmDot"></span>
+              <span id="heroBpmLabel">Tap BPM</span>
+            </button>
+          </div>
+          <div class="hero-song" id="heroSongTitle">01. เพลงเปิดวง (Alto Lead)</div>
+          <div class="hero-scene" id="heroSceneTitle">Scene: 01 Lead Alto Sax</div>
+          <div class="hero-note hidden" id="heroSongNote"></div>
+        </div>
+        <div class="hero-quick-actions">
+          <button id="btnEditCurrentSong">แก้ไขเพลงนี้</button>
+          <button id="btnResendPC" class="primary">ส่งคำสั่งเปลี่ยนเสียงซ้ำ</button>
+        </div>
+      </div>
+
+      <!-- Instrument Key & Transpose Bar (C / Bb / Eb / F & +/- Semitones via SysEx) -->
+      <div class="transpose-box">
+        <div class="transpose-head">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="transpose-title">Transpose / คีย์เครื่องดนตรี</span>
+            <span id="transposeReadout" class="transpose-readout">Key C (0)</span>
+          </div>
+          <select id="transposeTargetMode" style="min-height:30px; padding:3px 8px; font-size:12px;" title="เลือกว่าจะปรับทั้งเครื่องหรือเฉพาะเสียงนี้">
+            <option value="both">ทั้งเครื่อง + เสียงนี้ (แนะนำ)</option>
+            <option value="system">System Transpose (ทั้งเครื่อง)</option>
+            <option value="scene">Scene Transpose (เฉพาะเสียงนี้)</option>
+          </select>
+        </div>
+        <div class="transpose-controls">
+          <div class="transpose-presets">
+            <button type="button" class="tr-key-btn active" data-tr="0"><strong>C</strong><span>Concert (0)</span></button>
+            <button type="button" class="tr-key-btn" data-tr="-2"><strong>Bb</strong><span>Tenor/Tp (-2)</span></button>
+            <button type="button" class="tr-key-btn" data-tr="3"><strong>Eb</strong><span>Alto/Bari (+3)</span></button>
+            <button type="button" class="tr-key-btn" data-tr="5"><strong>F</strong><span>Horn (+5)</span></button>
+          </div>
+          <div class="transpose-stepper">
+            <button type="button" id="btnTrDown" class="tr-step-btn" title="ลดลง 1 ครึ่งเสียง">−1</button>
+            <button type="button" id="btnTrReset" class="tr-step-btn tr-reset-btn" title="กลับคีย์ C (0)">C</button>
+            <button type="button" id="btnTrUp" class="tr-step-btn" title="เพิ่มขึ้น 1 ครึ่งเสียง">+1</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- KeyStage-Style Song Sections (Intro / Verse / Chorus / Solo) -->
+      <div class="sections-box">
+        <div class="panel-title" style="margin-bottom:8px;">
+          <span>ท่อนเพลง (KeyStage Sections — เปลี่ยนเสียงกลางเพลงได้)</span>
+          <button id="btnQuickAddSection" class="icon-btn" style="padding:4px 10px;">+ เพิ่มท่อน</button>
+        </div>
+        <div id="heroSectionsBar" class="sections-bar"></div>
+      </div>
+
+      <div class="s-cards">
+        <button type="button" id="heroS1Card" class="s-card s-card-btn" title="แตะเพื่อสลับปุ่ม S1">
+          <div class="s-card-head">
+            <span class="s-card-label">ปุ่ม S1 (ปุ่มบน — Toggle)</span>
+            <span id="heroS1State" class="s-card-badge">OFF</span>
+          </div>
+          <div class="s-card-text" id="heroS1">Transpose +12 (+1 Octave)</div>
+        </button>
+        <button type="button" id="heroS2Card" class="s-card s-card-btn" title="แตะเพื่อสลับปุ่ม S2">
+          <div class="s-card-head">
+            <span class="s-card-label">ปุ่ม S2 (ปุ่มล่าง — Toggle)</span>
+            <span id="heroS2State" class="s-card-badge">OFF</span>
+          </div>
+          <div class="s-card-text" id="heroS2">เปิด/ปิด Part 2 (Matt Flute)</div>
+        </button>
+      </div>
+
+      <!-- On-Screen Virtual Performance Buttons (S3–S8+ & Live Part 1–4 Toggles) -->
+      <div class="extra-btns-box">
+        <div class="panel-title" style="margin-bottom:10px;">
+          <span>ปุ่มควบคุมเสริมบนจอ (S3–S8 • แตะควบคุมสดบน iPad)</span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" id="btnAddExtraBtn" class="icon-btn" style="padding:4px 10px;">+ เพิ่มปุ่ม</button>
+            <button type="button" id="btnEditExtraBtns" class="icon-btn" style="padding:4px 10px;">✎ ตั้งค่าปุ่ม</button>
+          </div>
+        </div>
+        <div id="extraPerfBtnsGrid" class="extra-perf-grid"></div>
+      </div>
+
+      <!-- Live 4-Voice Chord Harmony Voicing (M / m / 7 / m7 / Maj7 / 5th via SysEx) -->
+      <div class="chord-voicing-box">
+        <div class="transpose-head" style="margin-bottom:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="transpose-title">4-Voice Chord Voicing (ประสาน 4 เสียงสด)</span>
+            <span id="chordIntervalReadout" class="chord-readout">Solo (ปิดประสาน)</span>
+          </div>
+          <select id="chordVoicingDir" style="min-height:30px; padding:3px 8px; font-size:12px;" title="ทิศทางการวางเสียงประสาน">
+            <option value="down">ประสานลงล่าง (เมโลดี้อยู่บนสุด)</option>
+            <option value="up">ประสานขึ้นบน (เมโลดี้อยู่ล่างสุด)</option>
+          </select>
+        </div>
+        <div id="chordVoicingGrid" class="chord-voicing-grid"></div>
+      </div>
+
+      <!-- Aerophone Editor × KeyStage Live CC Performance Strip -->
+      <details class="live-cc-details">
+        <summary>
+          <span>🎛 ควบคุมเสียงสด (Live MIDI CC: Volume • Reverb • Chorus • Cutoff • Portamento)</span>
+          <span style="font-size:11.5px; color:var(--text-muted);">แตะเพื่อเปิด/พับ</span>
+        </summary>
+        <div class="live-cc-grid">
+          <div class="cc-slider-card">
+            <div class="cc-slider-head"><span>Volume (CC#7)</span><strong id="ccVal7">100</strong></div>
+            <input type="range" min="0" max="127" value="100" data-cc="7" class="cc-slider" />
+          </div>
+          <div class="cc-slider-card">
+            <div class="cc-slider-head"><span>Reverb (CC#91)</span><strong id="ccVal91">40</strong></div>
+            <input type="range" min="0" max="127" value="40" data-cc="91" class="cc-slider" />
+          </div>
+          <div class="cc-slider-card">
+            <div class="cc-slider-head"><span>Chorus (CC#93)</span><strong id="ccVal93">20</strong></div>
+            <input type="range" min="0" max="127" value="20" data-cc="93" class="cc-slider" />
+          </div>
+          <div class="cc-slider-card">
+            <div class="cc-slider-head"><span>Cutoff (CC#74)</span><strong id="ccVal74">64</strong></div>
+            <input type="range" min="0" max="127" value="64" data-cc="74" class="cc-slider" />
+          </div>
+          <div class="cc-slider-card">
+            <div class="cc-slider-head"><span>Portamento (CC#5)</span><strong id="ccVal5">0</strong></div>
+            <input type="range" min="0" max="127" value="0" data-cc="5" class="cc-slider" />
+          </div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+          <button id="btnResetLiveCC" style="padding:5px 12px; font-size:12px;">รีเซ็ตค่า CC มาตรฐาน</button>
+        </div>
+      </details>
+
+      <div class="panel" style="background:var(--surface-alt);">
+        <div class="panel-title" style="margin-bottom:8px;"><span>โครงสร้างเสียงในช่องนี้ (4 Parts)</span></div>
+        <div id="heroPartsSummary" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+      </div>
+
+      <div class="stage-nav-btns">
+        <button id="btnPrevSong" class="big-btn">◀ ท่อน/เพลงก่อนหน้า (PREV)</button>
+        <button id="btnNextSong" class="big-btn next">ท่อน/เพลงถัดไป (NEXT) ▶</button>
+      </div>
+
+      <div class="pedal-hint-bar">
+        <span>แป้นเหยียบ MIDI ปัจจุบัน:</span>
+        <div class="pedal-chips" id="stagePedalSummary"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 2: FAVORITE SOUND PADS & 18 SCENES LIBRARY (DEFAULT HOME VIEW) -->
+  <section id="view-library">
+    <div class="fav-header-bar">
+      <div class="fav-subtabs">
+        <button class="fav-subtab active" data-subview="favorites">Favorite Pads (แก้ไขได้)</button>
+        <button class="fav-subtab" data-subview="allscenes">คลังเสียงทั้งหมดในเครื่อง</button>
+        <button class="fav-subtab" data-subview="u05ref">คู่มือ 18 เสียง (U05)</button>
+      </div>
+
+      <div id="favControlsBar" class="fav-controls">
+        <div class="fav-page-pills" id="favPagePills"></div>
+        <button id="btnFavGroupView" class="fav-group-toggle" title="แสดงหัวข้อแยกตามหมวดเครื่องดนตรี (Sax / Brass / Flute / Synth ฯลฯ)">🗂 แยกหมวด</button>
+        <button id="btnFavAddPage" title="สร้างหมวด/หน้า Favorite ใหม่ไม่จำกัดจำนวน">+ หมวดใหม่</button>
+        <button id="btnFavAddSlot">+ เพิ่มช่อง</button>
+        <button id="btnFavEditMode" class="fav-edit-toggle">✎ โหมดแก้ไข</button>
+      </div>
+    </div>
+
+    <!-- Sub-view A: Editable Favorite Pads -->
+    <div id="subview-favorites">
+      <!-- CONCERT HERO BAR (Visible ONLY in Fullscreen Perform Mode: Active Scene + Live Spectrum + Exit) -->
+      <div id="performHeroBar" class="perform-hero-bar">
+        <div class="perf-hero-left">
+          <span id="perfHeroDot" class="perf-hero-dot"></span>
+          <div class="perf-hero-titles">
+            <div class="perf-hero-scene-row">
+              <strong id="perfHeroSceneName" class="perf-hero-scene">AE-20 Stage</strong>
+              <span id="perfHeroKey" class="perf-hero-key">Key C</span>
+              <span id="perfHeroNote" class="perf-hero-note">--</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="performSpectrum" class="perf-spectrum" aria-hidden="true"></div>
+
+        <div class="perf-hero-right">
+          <span id="perfHeroClock" class="perf-hero-clock">--:--</span>
+          <button type="button" id="btnPerformHeroTheme" class="perf-hero-btn theme-btn" aria-label="สลับโหมดมืด / สว่าง" title="สลับโหมดมืด / สว่าง">🌙</button>
+          <button type="button" id="btnPerformHeroPanic" class="perf-hero-btn danger" title="หยุดเสียงค้าง (Panic)">Panic</button>
+          <button type="button" id="btnPerformHeroExit" class="perf-hero-btn exit" title="ออกจากโหมดเต็มจอ (Esc)">✕ ออก</button>
+        </div>
+      </div>
+
+      <!-- IPHONE POCKET STAGE BAR (Visible ONLY in iPhone 3-Column Mode: Status + Live Note + 1-Tap Keys + Tools Drawer) -->
+      <div id="iphoneStageBar" class="iphone-stage-bar">
+        <div class="iph-row-top">
+          <div class="iph-status-left">
+            <span id="iphLiveDot" class="perf-hero-dot"></span>
+            <strong id="iphSceneName" class="iph-scene-name">AE-20 Stage</strong>
+            <span id="iphLiveNote" class="iph-live-note">--</span>
+          </div>
+          <div class="iph-actions-right">
+            <button type="button" id="btnIphGroupToggle" class="iph-mini-btn" aria-label="สลับแยกหมวด / ตาราง 5×3" title="สลับแยกหมวดหมู่ / ตาราง 5×3 พอดี 1 จอ">🗂</button>
+            <button type="button" id="btnIphThemeToggle" class="iph-mini-btn" aria-label="สลับโหมดมืด / สว่าง" title="สลับโหมดมืด / สว่าง">🌙</button>
+            <button type="button" id="btnIphDrawerToggle" class="iph-mini-btn" aria-label="เปิด/ปิดแผงเครื่องมือ" title="เปิด/ปิดแผงเครื่องมือ (Morph / Snapshots / FX / Mixer)">🎛️</button>
+            <button type="button" id="btnIphPanic" class="iph-mini-btn danger" aria-label="หยุดเสียงค้าง (Panic)" title="หยุดเสียงค้าง">!</button>
+            <button type="button" id="btnIphPerformToggle" class="iph-mini-btn primary" aria-label="สลับเต็มจอ Perform" title="สลับเต็มจอ Perform">🎤</button>
+          </div>
+        </div>
+        <div class="iph-row-keys">
+          <div class="iph-key-group">
+            <span class="iph-key-lbl" id="iphKeyBadge">Key C</span>
+            <button type="button" class="iph-key-btn tr-key-btn active" data-tr="0">C</button>
+            <button type="button" class="iph-key-btn tr-key-btn" data-tr="-2">Bb</button>
+            <button type="button" class="iph-key-btn tr-key-btn" data-tr="3">Eb</button>
+            <button type="button" class="iph-key-btn tr-key-btn" data-tr="5">F</button>
+            <button type="button" class="iph-key-btn" id="btnIphTrDown">−1</button>
+            <button type="button" class="iph-key-btn" id="btnIphTrUp">+1</button>
+          </div>
+          <div class="iph-s-group">
+            <button type="button" class="iph-s-btn" id="btnIphS1">S1</button>
+            <button type="button" class="iph-s-btn" id="btnIphS2">S2</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Stage Performance Dock (Key / Octave / S1-S2 / FX / Chord right on Favorite page) -->
+      <div id="favQuickControlDock" class="fav-quick-dock">
+        <div class="fav-dock-group">
+          <span class="fav-dock-label">คีย์ <strong id="favDockKeyBadge">C (0)</strong></span>
+          <div class="fav-dock-btns">
+            <button type="button" class="dock-btn tr-key-btn active" data-tr="0">C</button>
+            <button type="button" class="dock-btn tr-key-btn" data-tr="-2">Bb</button>
+            <button type="button" class="dock-btn tr-key-btn" data-tr="3">Eb</button>
+            <button type="button" class="dock-btn tr-key-btn" data-tr="5">F</button>
+            <button type="button" class="dock-btn" id="btnDockTrDown">−1</button>
+            <button type="button" class="dock-btn" id="btnDockTrUp">+1</button>
+          </div>
+        </div>
+
+        <div class="fav-dock-group">
+          <span class="fav-dock-label">Octave</span>
+          <div class="fav-dock-btns">
+            <button type="button" class="dock-btn fav-oct-btn" data-oct="-1">-1</button>
+            <button type="button" class="dock-btn fav-oct-btn active" data-oct="0">0</button>
+            <button type="button" class="dock-btn fav-oct-btn" data-oct="1">+1</button>
+          </div>
+        </div>
+
+        <div class="fav-dock-group">
+          <span class="fav-dock-label">ปุ่มสด</span>
+          <div class="fav-dock-btns">
+            <button type="button" class="dock-btn" id="btnDockS1">S1</button>
+            <button type="button" class="dock-btn" id="btnDockS2">S2</button>
+            <button type="button" class="dock-btn" data-dock-act="harmony">Harmony</button>
+            <button type="button" class="dock-btn" data-dock-act="drone">Drone</button>
+            <button type="button" class="dock-btn" data-dock-act="cc_65">Glide</button>
+            <button type="button" class="dock-btn" data-dock-act="cc_91">Rev+</button>
+          </div>
+        </div>
+
+        <div class="fav-dock-group">
+          <span class="fav-dock-label">คอร์ด 4 เสียง</span>
+          <div class="fav-dock-btns">
+            <button type="button" class="dock-btn fav-chord-btn active" data-fchord="solo">Solo</button>
+            <button type="button" class="dock-btn fav-chord-btn" data-fchord="maj">M</button>
+            <button type="button" class="dock-btn fav-chord-btn" data-fchord="min">m</button>
+            <button type="button" class="dock-btn fav-chord-btn" data-fchord="dom7">7</button>
+          </div>
+        </div>
+
+        <div class="fav-dock-fx-row">
+          <div class="dock-fx-item">
+            <div class="dock-fx-head"><span>Reverb</span><strong id="dockRevVal">64</strong></div>
+            <input type="range" id="dockRevSlider" min="0" max="127" value="64" class="dock-fx-slider" />
+          </div>
+          <div class="dock-fx-item">
+            <div class="dock-fx-head"><span>Delay</span><strong id="dockDlyVal">OFF</strong></div>
+            <input type="range" id="dockDlySlider" min="0" max="127" value="40" class="dock-fx-slider" />
+          </div>
+          <div class="dock-fx-item">
+            <div class="dock-fx-head"><span>Chorus</span><strong id="dockChoVal">48</strong></div>
+            <input type="range" id="dockChoSlider" min="0" max="127" value="48" class="dock-fx-slider" />
+          </div>
+        </div>
+
+        <div class="perform-only-controls">
+          <button type="button" id="btnPerformPanic" class="dock-btn danger" title="หยุดเสียงค้าง">Panic</button>
+          <button type="button" id="btnExitPerform" class="dock-btn primary" title="ออกจากโหมดเต็มจอ (Esc)">✕ ออกจาก Perform</button>
+        </div>
+      </div>
+
+      <!-- PRO STAGE STRIP: Live Note + Super Knob Morph + 4 Seamless Snapshots + 1-Tap FX + Stage Clock/Timer -->
+      <div id="proStageStrip" class="pro-stage-strip">
+        <!-- #4 Live Note & Concert Pitch + Pitch Bend -->
+        <div class="pro-pill pro-note-box" title="โน้ตที่นิ้วกด → โน้ตเสียงจริงตามคีย์ Transpose + แถบ Pitch Bend / Bite">
+          <span class="pro-note-lbl">NOTE</span>
+          <strong id="liveNotePlayed" class="pro-note-val">--</strong>
+          <span class="pro-note-arrow">→</span>
+          <strong id="liveNoteConcert" class="pro-note-concert">--</strong>
+          <div class="pro-bend-track" title="Pitch Bend / Bite">
+            <div class="pro-bend-center"></div>
+            <div id="liveBendFill" class="pro-bend-fill"></div>
+          </div>
+        </div>
+
+        <!-- #1 Super Knob / Morph Slider -->
+        <div class="pro-pill pro-morph-box" title="Super Knob (MONTAGE Style): ปาดนิ้วเดียวปรับหลายพารามิเตอร์พร้อมกัน">
+          <span class="pro-lbl">🎛️ Morph</span>
+          <select id="superKnobMode" class="pro-mini-select" aria-label="โหมด Morph">
+            <option value="lush">Layer+Bright+Rev</option>
+            <option value="xfade">X-Fade P1↔P2</option>
+            <option value="space">Ambient Space</option>
+          </select>
+          <input type="range" id="superKnobSlider" min="0" max="100" value="0" class="pro-morph-slider" />
+          <strong id="superKnobVal" class="pro-mono">0%</strong>
+        </div>
+
+        <!-- #2 4 Seamless Scene Snapshots -->
+        <div class="pro-pill pro-snap-box" title="4 Snapshots ในเสียงเดียว (สลับท่อนโดยหางเสียงไม่ขาด • กด 💾 เพื่อเซฟทับปุ่มที่เลือก)">
+          <span class="pro-lbl">📸</span>
+          <button type="button" class="pro-snap-btn" data-snap="0">1:Dry</button>
+          <button type="button" class="pro-snap-btn" data-snap="1">2:Layer</button>
+          <button type="button" class="pro-snap-btn" data-snap="2">3:Wide</button>
+          <button type="button" class="pro-snap-btn" data-snap="3">4:Solo</button>
+          <button type="button" id="btnSaveActiveSnap" class="pro-snap-save" title="บันทึกค่า Mixer/FX ปัจจุบันลงปุ่ม Snapshot ที่เลือก">💾</button>
+        </div>
+
+        <!-- #5 1-Tap FX Presets -->
+        <div class="pro-pill pro-fx-box" title="ปุ่มลัด FX 1 แตะ (Nord Style)">
+          <span class="pro-lbl">⚡FX</span>
+          <button type="button" class="pro-fx-btn" data-fxp="dry">Dry</button>
+          <button type="button" class="pro-fx-btn" data-fxp="club">Club</button>
+          <button type="button" class="pro-fx-btn" data-fxp="hall">Hall</button>
+          <button type="button" class="pro-fx-btn" data-fxp="space">Space</button>
+        </div>
+
+        <!-- #6 Stage Clock & Set Countdown Timer -->
+        <div class="pro-pill pro-clock-box">
+          <span id="stageClockTime" class="pro-clock-time">--:--</span>
+          <button type="button" id="btnStageTimer" class="pro-timer-btn" title="แตะเพื่อเริ่ม/หยุดจับเวลาเบรก (45 นาที)">⏱ 45:00</button>
+          <button type="button" id="btnStageTimerCycle" class="pro-timer-reset" title="รีเซ็ต / เปลี่ยนเวลา (45 / 60 / 30 นาที)">↺</button>
+        </div>
+      </div>
+
+      <div id="favEditBanner" class="fav-edit-banner hidden">
+        <span><strong>โหมดแก้ไขเปิดอยู่:</strong> ลากวาง (Drag &amp; Drop) เพื่อสลับตำแหน่งช่องได้ทั้งเมาส์และนิ้ว หรือแตะที่ช่องเพื่อแก้ไขเสียง</span>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="btnFavSortByCategory" class="primary" style="padding:5px 12px; font-size:12.5px;">🗂 เรียงตามหมวด + จัดสี</button>
+          <button id="btnExportFullBackup" style="padding:5px 12px; font-size:12.5px;" title="ส่งออก Favorite + Setlist + ตั้งค่าทั้งหมดเป็นไฟล์ .json เพื่อย้ายไป iPad">💾 สำรอง / ย้ายไป iPad</button>
+          <button id="btnImportFullBackup" style="padding:5px 12px; font-size:12.5px;" title="นำเข้าไฟล์ .json ที่สำรองไว้จาก Mac">📂 นำเข้าข้อมูล</button>
+          <button id="btnLoadBundledBackup" style="padding:5px 12px; font-size:12.5px;" title="โหลด Favorite และค่าทั้งหมดจากไฟล์ ae20-default-backup.json ที่ฝังไว้ในโฟลเดอร์เว็บ">☁️ โหลดค่าจากโฟลเดอร์</button>
+          <input type="file" id="fullBackupFileInput" accept=".json,application/json" hidden />
+          <button id="btnFavRenamePage" style="padding:5px 12px; font-size:12.5px;">เปลี่ยนชื่อหมวด</button>
+          <button id="btnFavDeletePage" class="danger" style="padding:5px 12px; font-size:12.5px;">ลบหมวดนี้</button>
+          <button id="btnFavResetPage" style="padding:5px 12px; font-size:12.5px;">รีเซ็ต Favorite</button>
+          <button id="btnFavDoneEdit" class="primary" style="padding:5px 14px; font-size:12.5px;">เสร็จสิ้น</button>
+        </div>
+      </div>
+      <div class="fav-grid" id="favoriteGrid"></div>
+
+      <!-- ALWAYS-ON LIVE 4-CH + MASTER MIXER DOCK (Visible in Fullscreen Perform Mode) -->
+      <div id="performMixerDock" class="perform-mixer-dock"></div>
+
+      <!-- 🎺 SMART 4-VOICE DIATONIC HARMONIZER + UNIVERSAL VOICINGS BAR -->
+      <div id="smartHarmonizerBar" class="smart-harm-bar hidden" aria-label="Smart 4-Voice Harmonizer">
+        <div class="sharm-top">
+          <div class="sharm-title-wrap">
+            <span class="sharm-title">🎺 Smart 4-Voice Harmonizer</span>
+            <strong id="sharmLiveVoices" class="sharm-live-voices">OFF (Solo)</strong>
+          </div>
+          <div class="sharm-scale-row">
+            <select id="sharmScaleSelect" class="pro-mini-select" aria-label="สเกลเพลง">
+              <option value="major">Major (ป๊อป/สากล)</option>
+              <option value="minor">minor (เศร้า/ร็อก)</option>
+              <option value="dorian">Dorian (Jazz/Funk)</option>
+            </select>
+            <button type="button" id="btnSharmOff" class="apad-stop-btn" title="ปิดประสานกลับเป็น Solo">Solo (ปิด)</button>
+          </div>
+        </div>
+
+        <div class="sharm-modes-row" id="sharmModesRow">
+          <button type="button" class="sharm-mode-btn" data-hmode="close4">🎷 4-Part Close</button>
+          <button type="button" class="sharm-mode-btn" data-hmode="drop2">🎺 Big Band Drop-2</button>
+          <button type="button" class="sharm-mode-btn" data-hmode="duet3">✨ Pop Duet 3rd</button>
+          <button type="button" class="sharm-mode-btn univ" data-hmode="octstack">⚡ Octave Stack</button>
+          <button type="button" class="sharm-mode-btn univ" data-hmode="power5">⚡ Power 5th+Oct</button>
+          <button type="button" class="sharm-mode-btn univ" data-hmode="quartal">⚡ Quartal Jazz</button>
+        </div>
+
+        <div class="sharm-keys-grid" id="sharmKeysGrid" title="เลือกคีย์ของเพลง (สำหรับโหมด Diatonic Auto)"></div>
+
+        <!-- 🔄 NuEVI / Brecker MIDI Rotator + 🔒 Gate Hold / Freeze Chord -->
+        <div class="ewi-pro-row">
+          <div class="ewi-rot-group">
+            <button type="button" id="btnEwiRotator" class="sharm-mode-btn ewi-rot-btn" title="MIDI Rotator (NuEVI / Brecker Style): เป่าทีละโน้ตแล้วหมุนซ้อนเป็นคอร์ด 4 เสียงอัตโนมัติ">🔄 Rotator: OFF</button>
+            <select id="ewiRotVoicesSel" class="pro-mini-select" aria-label="จำนวนเสียง Rotator" title="จำนวนเสียงที่หมุนซ้อน (2–4 เสียง)">
+              <option value="2">2 เสียง</option>
+              <option value="3">3 เสียง</option>
+              <option value="4" selected>4 เสียง</option>
+            </select>
+            <div class="ewi-rot-slots" id="ewiRotSlots">
+              <span class="ewi-vslot" id="ewiV0">V1:--</span>
+              <span class="ewi-vslot" id="ewiV1">V2:--</span>
+              <span class="ewi-vslot" id="ewiV2">V3:--</span>
+              <span class="ewi-vslot" id="ewiV3">V4:--</span>
+            </div>
+          </div>
+          <div class="ewi-freeze-group">
+            <button type="button" id="btnEwiFreeze" class="sharm-mode-btn ewi-freeze-btn" title="Freeze / Gate Hold (NuRAD Style): ค้างโน้ตหรือคอร์ดที่กำลังเป่าไว้แล้วโซโล่ทับได้ (คีย์ลัด Space)">🔒 Freeze Chord</button>
+            <button type="button" id="btnEwiRelease" class="apad-stop-btn" title="ปล่อยเสียงค้างทั้งหมด">ปล่อยเสียง</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 🎹 AMBIENT PAD 12-KEY DRONE SYNTH BAR (Web Audio — Zero AE-20 Parts Used!) -->
+      <div id="ambientPadBar" class="ambient-pad-bar hidden" aria-label="Ambient Pad รองพื้น 12 คีย์">
+        <div class="apad-top">
+          <span class="apad-title">🎹 Warm Ambient Pad <strong id="apadActiveKeyLbl">OFF</strong></span>
+          <div class="apad-sliders">
+            <label class="apad-sl-lbl">Vol <input type="range" id="apadVolSlider" min="0" max="100" value="70" /></label>
+            <label class="apad-sl-lbl">Warmth <input type="range" id="apadToneSlider" min="180" max="2200" value="900" /></label>
+            <button type="button" id="btnApadStop" class="apad-stop-btn" title="เฟดเสียง Pad ลงนุ่มๆ">⏹ Fade Out</button>
+          </div>
+        </div>
+        <div class="apad-keys-grid" id="apadKeysGrid"></div>
+      </div>
+
+      <!-- ✨ STAGE SAMPLE PADS (8 Studio Presets + Custom .mp3/.wav Upload, Offline IndexedDB) -->
+      <div id="samplerPadBar" class="sampler-pad-bar hidden" aria-label="แผง Sample Pads สำหรับเวที">
+        <div class="sampler-top">
+          <span class="sampler-title">✨ Stage Sample Pads <strong id="samplerStatusLbl">พร้อมใช้ (12 Preset)</strong></span>
+          <div class="sampler-controls">
+            <label class="apad-sl-lbl">Vol <input type="range" id="samplerVolSlider" min="0" max="100" value="85" /></label>
+            <button type="button" id="btnSamplerReverb" class="sampler-mini-btn active" title="เปิด/ปิด Hall Reverb ฟุ้งๆ ให้เสียง Sample">🌌 Reverb: ON</button>
+            <button type="button" id="btnSamplerUpload" class="sampler-upload-btn" title="อัปโหลดไฟล์เสียง .mp3 / .wav / .m4a ของคุณเอง (เก็บออฟไลน์ในเครื่อง)">＋ เพิ่มเสียง</button>
+            <input type="file" id="samplerFileInput" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac" multiple hidden />
+            <button type="button" id="btnSamplerStopAll" class="apad-stop-btn" title="หยุดเสียง Sample ทั้งหมดแบบนุ่มนวล">⏹ หยุดหมด</button>
+          </div>
+        </div>
+        <div class="sampler-pads-grid" id="samplerPadsGrid"></div>
+      </div>
+
+      <!-- BOTTOM THUMB CONTROL BAR (Fitts's Law & Thumb Zone: 44px Key / S1-S2 / Pad / Tools Drawer) -->
+      <div id="thumbControlBar" class="thumb-control-bar" aria-label="แถบควบคุมด่วนใกล้นิ้วโป้ง">
+        <div class="thumb-keys-group">
+          <span id="thumbKeyBadge" class="thumb-key-badge">C</span>
+          <button type="button" class="thumb-btn tr-key-btn active" data-tr="0">C</button>
+          <button type="button" class="thumb-btn tr-key-btn" data-tr="-2">Bb</button>
+          <button type="button" class="thumb-btn tr-key-btn" data-tr="3">Eb</button>
+          <button type="button" class="thumb-btn tr-key-btn" data-tr="5">F</button>
+          <button type="button" class="thumb-btn" id="btnThumbTrDown">−1</button>
+          <button type="button" class="thumb-btn" id="btnThumbTrUp">+1</button>
+        </div>
+        <div class="thumb-right-group">
+          <button type="button" class="thumb-btn thumb-s-btn" id="btnThumbS1">S1</button>
+          <button type="button" class="thumb-btn thumb-s-btn" id="btnThumbS2">S2</button>
+          <button type="button" class="thumb-btn thumb-harm-btn" id="btnThumbHarm" title="เปิด/ปิด Smart 4-Voice Harmonizer (ประสานตามคีย์เพลง + Universal Voicings)">🎺 Harm</button>
+          <button type="button" class="thumb-btn thumb-pad-btn" id="btnThumbPad" title="เปิด/ปิด Ambient Pad รองพื้น 12 คีย์">🎹 Pad</button>
+          <button type="button" class="thumb-btn thumb-chime-btn" id="btnThumbChime" title="เปิด/ปิดแผง Stage Sample Pads (8 Preset + โหลดไฟล์ .mp3/.wav เอง)">✨ Sample</button>
+          <button type="button" class="thumb-btn thumb-tools-btn" id="btnThumbTools" title="เปิด/ปิดแผงเครื่องมือ (Octave / Chord / Morph / Snapshots / FX)">🎛️ เครื่องมือ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sub-view B: All AE-20 Factory Presets (265) + User Scenes (U01-U12) Browser -->
+    <div id="subview-allscenes" class="hidden">
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="all-scenes-toolbar">
+          <input type="text" id="allScenesSearch" placeholder="ค้นหาชื่อเสียง เช่น Sax, Trumpet, Flute, Juno, Erhu, U05, P05..." />
+          <select id="allScenesScope" aria-label="ประเภทเสียง">
+            <option value="all">ทั้งหมด (Preset โรงงาน + User)</option>
+            <option value="preset">Preset โรงงาน (265 เสียง)</option>
+            <option value="user">User Scenes ในเครื่อง (U01–U12)</option>
+          </select>
+          <select id="allScenesCat" aria-label="หมวดหมู่หรือ Bank"></select>
+          <button id="btnScanAe20Bank" class="primary" title="สแกนอ่านชื่อจริงจากเครื่อง AE-20 ผ่าน SysEx (ตาม Bank/หมวดที่เลือก)">📡 สแกนชื่อจริงจาก AE-20</button>
+          <button id="btnLoadSvdNames" title="อัปเดตรายชื่อ User Scene ทั้ง 600 ช่องจากไฟล์ AE-20_BKUP@.SVD">โหลดจาก .SVD</button>
+          <input type="file" id="svdNamesInput" accept=".svd,.SVD" hidden />
+        </div>
+        <div id="scanStatusBar" class="scan-status-bar hidden">
+          <span id="scanStatusText">กำลังสแกน...</span>
+          <button id="btnStopScan" class="danger" style="padding:4px 10px; font-size:12px;">หยุดสแกน</button>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px; font-size:12.5px; color:var(--text-muted);">
+          <span id="allScenesCount">แสดง 0 เสียง</span>
+          <span>แตะที่การ์ดเพื่อส่งเสียงเข้า AE-20 ทันที หรือกด <strong>+ Favorite</strong> เพื่อวางในหน้า Favorite</span>
+        </div>
+      </div>
+      <div class="all-scenes-grid" id="allScenesGrid"></div>
+    </div>
+
+    <!-- Sub-view C: 18 Scenes U05 Reference -->
+    <div id="subview-u05ref" class="hidden">
+      <div style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h2 style="font-size:17px;">สูตรเสียงทั้ง 18 ช่องใน Bank U05 (แตะเพื่อส่งเสียงเข้า AE-20 ทันที)</h2>
+        <span style="font-size:12.5px; color:var(--text-muted);">รหัส MIDI Bank U05: MSB = 85, LSB = 1, PC = 72–89 (0-based)</span>
+      </div>
+      <div class="studio-grid" id="libraryGrid"></div>
+    </div>
+  </section>
+
+  <!-- VIEW 2.5: AEROPHONE SCENE EDITOR (4-PART LAYER & SYSEX PARAMETERS) -->
+  <section id="view-editor" class="hidden">
+    <div class="panel" style="margin-bottom:16px;">
+      <div class="editor-top-bar">
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <div>
+            <h2 style="font-size:18px; font-weight:600;">AE-20 Scene Editor &amp; 4-Ch Mixer</h2>
+            <p style="font-size:12.5px; color:var(--text-muted);">
+              บาลานซ์ 4 เสียงแบบ Fantom/Montage พร้อม VU Meter สด หรือปรับละเอียดผ่าน SysEx
+            </p>
+          </div>
+          <div class="fav-subtabs" style="align-self:flex-start;">
+            <button type="button" class="ed-subtab active" data-edsub="mixer">🎚️ Mixer (4 ช่อง + Meter)</button>
+            <button type="button" class="ed-subtab" data-edsub="detail">⚙ แต่งเสียงละเอียด</button>
+            <button type="button" class="ed-subtab" data-edsub="breath">🌬️ Breath &amp; Bite</button>
+            <button type="button" class="ed-subtab" data-edsub="fingering">🎷 แผนผังนิ้ว + Altissimo</button>
+          </div>
+        </div>
+        <div class="editor-top-actions">
+          <button id="btnEdReadFromAe20" class="primary">🔄 ดึงค่าปัจจุบันจาก AE-20</button>
+          <button id="btnEdPushAll">📤 ส่งทั้งหมดเข้า AE-20</button>
+          <button id="btnEdSaveToUser" class="primary" style="background:var(--success); border-color:var(--success);">💾 เซฟลง User ใหม่</button>
+        </div>
+      </div>
+
+      <!-- A/B Compare + One-Tap Layer Recipes -->
+      <div class="ed-ab-recipes-bar">
+        <div class="ed-ab-group">
+          <button type="button" id="btnEdSnapA" title="บันทึกเสียงปัจจุบันเป็นจุดอ้างอิง A">📸 เก็บจุดเทียบ A</button>
+          <button type="button" id="btnEdToggleAB" class="ab-toggle-btn" disabled title="สลับฟังเทียบระหว่างจุด A (เดิม) กับ B (ที่ปรับ)">
+            กำลังฟัง: <strong id="edAbBadge">B (ปรับแต่ง)</strong> ⇄ สลับ A/B
+          </button>
+        </div>
+        <div class="ed-recipes-group">
+          <span style="font-size:12px; color:var(--text-muted); font-weight:600;">สูตรลัด 1 คลิก:</span>
+          <button type="button" class="recipe-btn" data-recipe="stereo">+ Stereo Detune (±6c)</button>
+          <button type="button" class="recipe-btn" data-recipe="suboct">+ Sub Octave (-12)</button>
+          <button type="button" class="recipe-btn" data-recipe="flute">+ Breath Flute P2</button>
+          <button type="button" class="recipe-btn primary" data-recipe="flutep3" style="background:#34c759; border-color:#34c759;">🪈 + Flute P3 (S1 เปิด Flute / S2 Fall)</button>
+          <button type="button" class="recipe-btn" data-recipe="pad">+ Warm Pad P4</button>
+          <button type="button" class="recipe-btn primary" data-recipe="xfade12" style="border-color:var(--accent);">⇄ X-Fade สลับ P1 ↔ P2 (ด้วย S1)</button>
+          <button type="button" class="recipe-btn" data-recipe="tpmute">🎺 Trumpet ↔ Mute</button>
+          <button type="button" class="recipe-btn primary" data-recipe="realbrass" style="background:#ff9500; border-color:#ff9500;">🎷 Real Brass 4-Horn (S1 คู่ 8 / S2 ประสาน)</button>
+        </div>
+      </div>
+
+      <!-- Scene Common Controls -->
+      <div class="editor-common-grid">
+        <div class="modal-field">
+          <label for="edSceneName">ชื่อ Scene (สูงสุด 16 ตัวอักษรภาษาอังกฤษ)</label>
+          <input type="text" id="edSceneName" maxlength="16" value="My Custom Scene" />
+        </div>
+        <div class="cc-slider-card">
+          <div class="cc-slider-head"><span>Scene Volume</span><strong id="edVolVal">100</strong></div>
+          <input type="range" id="edSceneVol" min="0" max="127" value="100" class="cc-slider" />
+        </div>
+        <div class="cc-slider-card">
+          <div class="cc-slider-head"><span>Transpose (-5..+6)</span><strong id="edTransVal">0</strong></div>
+          <input type="range" id="edSceneTrans" min="-5" max="6" value="0" class="cc-slider" />
+        </div>
+        <div class="cc-slider-card">
+          <div class="cc-slider-head"><span>Octave Shift (-3..+3)</span><strong id="edOctVal">0</strong></div>
+          <input type="range" id="edSceneOct" min="-3" max="3" value="0" class="cc-slider" />
+        </div>
+        <div class="cc-slider-card">
+          <div class="cc-slider-head"><span>Bend Range (0..24)</span><strong id="edBendVal">2</strong></div>
+          <input type="range" id="edSceneBend" min="0" max="24" value="2" class="cc-slider" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Sub-view 1: Fantom / Montage 4-Channel Vertical Mixer + Live VU Meters -->
+    <div id="subview-editor-mixer" class="mixer-console-wrap">
+      <div id="mixerConsoleGrid" class="mixer-console-grid"></div>
+    </div>
+
+    <!-- Sub-view 3: Breath & Bite Curve Visualizer (Aerophone Pro Editor Style) -->
+    <div id="subview-editor-breath" class="hidden">
+      <div class="panel breath-panel">
+        <div class="panel-title">
+          <span>🌬️ Breath Curve &amp; Bite Control Visualizer (Real-Time System SysEx)</span>
+          <button type="button" id="btnReadBreathBite" class="primary" style="padding:5px 12px; font-size:12px;">🔄 อ่านค่าจาก AE-20</button>
+        </div>
+
+        <div class="breath-layout">
+          <!-- Interactive SVG Breath Curve Graph -->
+          <div class="breath-graph-card">
+            <div class="breath-graph-head">
+              <strong>กราฟความไวแรงลม (Breath Curve)</strong>
+              <span id="breathCurveBadge" class="pwa-pill">M (มาตรฐาน)</span>
+            </div>
+            <svg id="breathCurveSvg" viewBox="0 0 320 200" class="breath-svg" aria-label="Breath Curve Graph">
+              <defs>
+                <linearGradient id="breathLineGrad" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0%" stop-color="#00c7ff" />
+                  <stop offset="55%" stop-color="#30d158" />
+                  <stop offset="100%" stop-color="#ff9f0a" />
+                </linearGradient>
+              </defs>
+              <!-- Grid lines -->
+              <line x1="36" y1="20" x2="36" y2="174" stroke="rgba(142,142,147,0.35)" stroke-width="1" />
+              <line x1="36" y1="174" x2="302" y2="174" stroke="rgba(142,142,147,0.35)" stroke-width="1" />
+              <line x1="36" y1="97" x2="302" y2="97" stroke="rgba(142,142,147,0.18)" stroke-dasharray="4 4" />
+              <line x1="169" y1="20" x2="169" y2="174" stroke="rgba(142,142,147,0.18)" stroke-dasharray="4 4" />
+              <line x1="36" y1="174" x2="302" y2="20" stroke="rgba(142,142,147,0.22)" stroke-dasharray="3 3" />
+              <!-- Curve Path -->
+              <path id="breathCurvePath" d="M 36 174 L 302 20" fill="none" stroke="url(#breathLineGrad)" stroke-width="3.5" stroke-linecap="round" />
+              <!-- Live Breath Tracking Dot -->
+              <circle id="breathLiveHalo" cx="36" cy="174" r="12" fill="rgba(48,209,88,0.25)" />
+              <circle id="breathLiveDot" cx="36" cy="174" r="5.5" fill="#30d158" stroke="#fff" stroke-width="2" />
+              <!-- Labels -->
+              <text x="169" y="194" text-anchor="middle" fill="#8e8e93" font-size="10">แรงลมเป่าเข้า (Breath Input CC#2)</text>
+              <text x="14" y="100" text-anchor="middle" fill="#8e8e93" font-size="10" transform="rotate(-90 14 100)">ความดังออก</text>
+            </svg>
+            <div class="breath-live-readout">
+              <span>Breath CC#2: <strong id="breathLiveVal">0</strong> / 127</span>
+              <span>สถานะ: <strong id="breathCurveHint">สมดุล (เป่าได้ทุกแนว)</strong></span>
+            </div>
+          </div>
+
+          <!-- Controls Column -->
+          <div class="breath-controls-col">
+            <div class="cc-slider-card">
+              <div class="cc-slider-head">
+                <span>Breath Curve (L5 เบามาก ↔ H5 หนักมาก)</span>
+                <strong id="edBreathCurveVal">M (0)</strong>
+              </div>
+              <input type="range" id="edBreathCurve" min="0" max="10" value="5" class="cc-slider" />
+              <div class="breath-preset-row">
+                <button type="button" class="dock-btn" data-bcurve="1">L4 เบา/Ballad</button>
+                <button type="button" class="dock-btn" data-bcurve="5">M มาตรฐาน</button>
+                <button type="button" class="dock-btn" data-bcurve="8">H3 แน่น/Brass</button>
+              </div>
+            </div>
+
+            <div class="cc-slider-card">
+              <div class="cc-slider-head">
+                <span>Bite Control Mode (การกัดลิ้น)</span>
+                <strong id="edBiteModeVal">Sax</strong>
+              </div>
+              <div class="bite-mode-row">
+                <button type="button" class="dock-btn bite-mode-btn active" data-bitemode="0">🎷 Sax (สั่นเสียง/Bend)</button>
+                <button type="button" class="dock-btn bite-mode-btn" data-bitemode="1">🎹 E-Wind (Vibrato อัตโนมัติ)</button>
+                <button type="button" class="dock-btn bite-mode-btn" data-bitemode="2">Off (ปิด)</button>
+              </div>
+            </div>
+
+            <div class="cc-slider-card">
+              <div class="cc-slider-head">
+                <span>Bite Sensitivity (ความไวการกัด E-Wind: 1–10)</span>
+                <strong id="edBiteSenseVal">5</strong>
+              </div>
+              <input type="range" id="edBiteSense" min="0" max="9" value="4" class="cc-slider" />
+            </div>
+
+            <div class="cc-slider-card">
+              <div class="cc-slider-head">
+                <span>Live Bite / Pitch Bend Monitor</span>
+                <strong id="edBiteLiveVal">0%</strong>
+              </div>
+              <div class="bite-meter-track">
+                <div class="bite-meter-center"></div>
+                <div id="edBiteLiveFill" class="bite-meter-fill"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sub-view 4: Live AE-20 Fingering Visualizer & Altissimo Guide -->
+    <div id="subview-editor-fingering" class="hidden">
+      <div class="panel">
+        <div class="panel-title">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span>🎷 แผนผังนิ้ว Roland AE-20 (Saxophone Fingering + Altissimo Guide)</span>
+            <span id="fgModeBadge" class="pwa-pill">Live MIDI + แตะดูนิ้วได้</span>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span id="fgReadoutPlayed" class="fg-note-big">C5</span>
+            <span style="color:var(--text-muted); font-size:13px;">→ Concert:</span>
+            <strong id="fgReadoutConcert" class="fg-note-concert">C5</strong>
+          </div>
+        </div>
+
+        <div class="fg-layout">
+          <!-- Interactive Roland AE-20 Key SVG -->
+          <div class="fg-svg-card">
+            <svg id="ae20FingeringSvg" viewBox="0 0 220 430" class="fg-svg" aria-label="Roland AE-20 Fingering Diagram">
+              <!-- Instrument Body Outline -->
+              <rect x="66" y="12" width="88" height="406" rx="34" fill="rgba(142,142,147,0.09)" stroke="rgba(142,142,147,0.32)" stroke-width="2" />
+              <!-- Octave Thumb Keys (Top Left) -->
+              <rect id="fgk-oct2" class="fg-key" x="20" y="34" width="34" height="20" rx="6" />
+              <text x="37" y="48" class="fg-ktxt">+2</text>
+              <rect id="fgk-oct1" class="fg-key" x="20" y="60" width="34" height="22" rx="6" />
+              <text x="37" y="75" class="fg-ktxt">OCT</text>
+              <rect id="fgk-octm" class="fg-key" x="20" y="88" width="34" height="20" rx="6" />
+              <text x="37" y="102" class="fg-ktxt">−1</text>
+
+              <!-- Front F (High X key) -->
+              <circle id="fgk-frontF" class="fg-key" cx="110" cy="40" r="11" />
+              <text x="110" y="44" class="fg-ktxt">X</text>
+
+              <!-- Left Hand Palm Keys (C1/C2/C4 = Palm D, Eb, F) -->
+              <rect id="fgk-palmD" class="fg-key" x="164" y="42" width="36" height="18" rx="6" />
+              <text x="182" y="55" class="fg-ktxt">C1 D</text>
+              <rect id="fgk-palmEb" class="fg-key" x="164" y="66" width="36" height="18" rx="6" />
+              <text x="182" y="79" class="fg-ktxt">C2 Eb</text>
+              <rect id="fgk-palmF" class="fg-key" x="164" y="90" width="36" height="18" rx="6" />
+              <text x="182" y="103" class="fg-ktxt">C4 F</text>
+
+              <!-- Left Hand Main Keys (1, Bis, 2, 3) -->
+              <circle id="fgk-L1" class="fg-key" cx="110" cy="78" r="16" />
+              <text x="110" y="82" class="fg-ktxt">L1</text>
+              <circle id="fgk-bis" class="fg-key" cx="110" cy="105" r="9" />
+              <text x="110" y="108" class="fg-ktxt" style="font-size:8px;">Bis</text>
+              <circle id="fgk-L2" class="fg-key" cx="110" cy="134" r="16" />
+              <text x="110" y="138" class="fg-ktxt">L2</text>
+              <circle id="fgk-L3" class="fg-key" cx="110" cy="174" r="16" />
+              <text x="110" y="178" class="fg-ktxt">L3</text>
+
+              <!-- Left Pinky Cluster (G#, Low C#, B, Bb) -->
+              <rect id="fgk-gsharp" class="fg-key" x="160" y="156" width="42" height="18" rx="6" />
+              <text x="181" y="169" class="fg-ktxt">G#</text>
+              <rect id="fgk-lowB" class="fg-key" x="160" y="179" width="42" height="18" rx="6" />
+              <text x="181" y="192" class="fg-ktxt">Low B</text>
+              <rect id="fgk-lowBb" class="fg-key" x="160" y="202" width="42" height="18" rx="6" />
+              <text x="181" y="215" class="fg-ktxt">Low Bb</text>
+              <rect id="fgk-lowCs" class="fg-key" x="160" y="225" width="42" height="18" rx="6" />
+              <text x="181" y="238" class="fg-ktxt">Low C#</text>
+
+              <!-- Divider between Left & Right Hand -->
+              <line x1="76" y1="208" x2="144" y2="208" stroke="rgba(142,142,147,0.35)" stroke-dasharray="4 3" />
+
+              <!-- Right Hand Side Keys (Ta = Side Bb, Tc = Side C, C3 = High E) -->
+              <rect id="fgk-sideE" class="fg-key" x="16" y="216" width="40" height="18" rx="6" />
+              <text x="36" y="229" class="fg-ktxt">C3 E</text>
+              <rect id="fgk-sideC" class="fg-key" x="16" y="240" width="40" height="18" rx="6" />
+              <text x="36" y="253" class="fg-ktxt">Tc C</text>
+              <rect id="fgk-sideBb" class="fg-key" x="16" y="264" width="40" height="18" rx="6" />
+              <text x="36" y="277" class="fg-ktxt">Ta Bb</text>
+
+              <!-- Right Hand Main Keys (R1, R2, R3) -->
+              <circle id="fgk-R1" class="fg-key" cx="110" cy="240" r="16" />
+              <text x="110" y="244" class="fg-ktxt">R1</text>
+              <circle id="fgk-R2" class="fg-key" cx="110" cy="282" r="16" />
+              <text x="110" y="286" class="fg-ktxt">R2</text>
+              <circle id="fgk-R3" class="fg-key" cx="110" cy="324" r="16" />
+              <text x="110" y="328" class="fg-ktxt">R3</text>
+
+              <!-- Right Pinky Keys (Eb, Low C) -->
+              <rect id="fgk-lowEb" class="fg-key" x="16" y="344" width="44" height="20" rx="6" />
+              <text x="38" y="358" class="fg-ktxt">Eb</text>
+              <rect id="fgk-lowC" class="fg-key" x="16" y="370" width="44" height="20" rx="6" />
+              <text x="38" y="384" class="fg-ktxt">Low C</text>
+            </svg>
+            <div id="fgKeyTip" class="fg-tip">เป่าโน้ตบน AE-20 หรือแตะเลือกโน้ตด้านขวาเพื่อดูตำแหน่งนิ้ว</div>
+          </div>
+
+          <!-- Interactive Note & Altissimo Picker -->
+          <div class="fg-picker-col">
+            <div class="fg-section-lbl">ย่านเสียงต่ำ (Low Register: Bb3 – C#4)</div>
+            <div class="fg-note-grid" id="fgGridLow"></div>
+
+            <div class="fg-section-lbl">ย่านเสียงกลาง (Mid Register: D4 – C#5)</div>
+            <div class="fg-note-grid" id="fgGridMid"></div>
+
+            <div class="fg-section-lbl">ย่านเสียงสูง (High Register: D5 – F6)</div>
+            <div class="fg-note-grid" id="fgGridHigh"></div>
+
+            <div class="fg-section-lbl" style="color:#af52de;">★ Altissimo Guide (F#6 – A6 • ใช้ปุ่ม Octave +2 / Front X)</div>
+            <div class="fg-note-grid" id="fgGridAlt"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sub-view 2: Detailed Editor (S1/S2, SuperNATURAL, Master FX, 4-Part Cards) -->
+    <div id="subview-editor-detail" class="hidden">
+    <!-- S1 & S2 Button Assign (SysEx 01 00 01 00 & 01 00 02 00) -->
+    <div class="panel" style="margin-bottom:16px;">
+      <div class="panel-title">
+        <span>ตั้งค่าปุ่ม S1 / S2 บนตัวเครื่อง AE-20 (Real-Time SysEx)</span>
+        <span style="font-size:11.5px; color:var(--text-muted);">ปรับฟังก์ชัน, Latch/Momentary, Min–Max และเลือก Part ที่รับคำสั่ง</span>
+      </div>
+      <div id="editorS1S2Grid" class="editor-s1s2-grid"></div>
+    </div>
+
+    <!-- ★ SuperNATURAL / Smart N-Control (Auto-adapts CCs & Labels to Part 1 Instrument) -->
+    <div id="editorSnControlPanel" class="panel" style="margin-bottom:16px;">
+      <div class="panel-title">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span>★ SuperNATURAL / N Control (ปรับตามเสียง Part 1 อัตโนมัติ)</span>
+          <span id="snProfileBadge" class="pwa-pill">Sax / Brass</span>
+        </div>
+        <button type="button" id="btnResetSnCtrl" style="padding:4px 12px; font-size:12px;">รีเซ็ต N Control</button>
+      </div>
+      <div id="snSlidersRow" class="sn-sliders-row"></div>
+      <div id="snSwitchesRow" class="sn-switches-row"></div>
+    </div>
+
+    <!-- Master Scene FX Panel (Reverb / Delay / Chorus via SysEx 01 00 70-72 00) -->
+    <div class="panel" style="margin-bottom:16px;">
+      <div class="panel-title">
+        <span>Master Effects (Reverb • Delay • Chorus — Real-Time SysEx)</span>
+        <span style="font-size:11.5px; color:var(--text-muted);">ปรับมิติเสียงหน้าเวทีได้ทันที</span>
+      </div>
+      <div class="ed-master-fx-grid">
+        <div class="ed-fx-card">
+          <div class="ed-fx-head">
+            <strong>Reverb (01 00 72)</strong>
+            <button type="button" id="edRevSw" class="ed-switch-btn on">ON</button>
+          </div>
+          <select id="edRevType" style="width:100%; min-height:34px; font-size:12.5px;">
+            <option value="0">Type 1 (Room 1)</option>
+            <option value="1">Type 2 (Room 2)</option>
+            <option value="2" selected>Type 3 (Hall 1)</option>
+            <option value="3">Type 4 (Hall 2)</option>
+            <option value="4">Type 5 (Plate)</option>
+            <option value="5">Type 6 (Stage)</option>
+            <option value="6">Type 7 (GM2 Reverb)</option>
+            <option value="7">Type 8 (Ambience)</option>
+          </select>
+          <div class="cc-slider-card">
+            <div class="cc-slider-head"><span>Reverb Level</span><strong id="edRevLvlVal">64</strong></div>
+            <input type="range" id="edRevLvl" min="0" max="127" value="64" class="cc-slider" />
+          </div>
+        </div>
+
+        <div class="ed-fx-card">
+          <div class="ed-fx-head">
+            <strong>Delay (01 00 71)</strong>
+            <button type="button" id="edDlySw" class="ed-switch-btn">OFF</button>
+          </div>
+          <select id="edDlyType" style="width:100%; min-height:34px; font-size:12.5px;">
+            <option value="0">Delay Type 1</option>
+            <option value="1">Delay Type 2</option>
+            <option value="2">Delay Type 3</option>
+            <option value="3">Delay Type 4</option>
+            <option value="4">Delay Type 5</option>
+          </select>
+          <div class="cc-slider-card">
+            <div class="cc-slider-head"><span>Delay Level</span><strong id="edDlyLvlVal">40</strong></div>
+            <input type="range" id="edDlyLvl" min="0" max="127" value="40" class="cc-slider" />
+          </div>
+        </div>
+
+        <div class="ed-fx-card">
+          <div class="ed-fx-head">
+            <strong>Chorus (01 00 70)</strong>
+            <button type="button" id="edChoSw" class="ed-switch-btn on">ON</button>
+          </div>
+          <select id="edChoType" style="width:100%; min-height:34px; font-size:12.5px;">
+            <option value="0">Chorus Type 1</option>
+            <option value="1">Chorus Type 2</option>
+            <option value="2">Chorus Type 3</option>
+            <option value="3">Chorus Type 4</option>
+            <option value="4">Chorus Type 5</option>
+          </select>
+          <div class="cc-slider-card">
+            <div class="cc-slider-head"><span>Chorus Level</span><strong id="edChoLvlVal">48</strong></div>
+            <input type="range" id="edChoLvl" min="0" max="127" value="48" class="cc-slider" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4-Part Layer Mixer Grid -->
+    <div id="editorPartsGrid" class="editor-parts-grid"></div>
+    </div>
+
+    <!-- Saved Custom Patches in App -->
+    <div class="panel" style="margin-top:16px;">
+      <div class="panel-title">
+        <span>สูตรเสียงที่แต่งและบันทึกไว้ในแอป (แตะเพื่อโหลดเข้า Editor & ส่งเข้า AE-20 ทันที)</span>
+        <span id="edSavedCount" style="font-size:12px;">0 สูตร</span>
+      </div>
+      <div id="edSavedPatches" class="ed-saved-grid"></div>
+    </div>
+  </section>
+
+  <!-- VIEW 2.8: AI ASSISTANT CHATBOT (Gemini + Claude with Real-Time AE-20 Control) -->
+  <section id="view-ai" class="hidden">
+    <div class="ai-layout">
+      <!-- AI Settings Panel -->
+      <div class="panel ai-settings-panel">
+        <div class="panel-title">
+          <span>ตั้งค่า AI ผู้ช่วย (Gemini / Claude)</span>
+          <span id="aiProviderBadge" class="pwa-pill">Gemini</span>
+        </div>
+
+        <div class="setting-row">
+          <label for="aiProviderSelect">เลือกค่าย AI</label>
+          <select id="aiProviderSelect">
+            <option value="gemini">Google Gemini (มี Free Tier • เร็ว)</option>
+            <option value="claude">Anthropic Claude (ละเอียด • ภาษาไทยสวย)</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <label for="aiModelSelect">รุ่นโมเดล (Model)</label>
+          <select id="aiModelSelect"></select>
+        </div>
+
+        <div class="setting-row">
+          <label for="aiApiKeyInput">API Key (เก็บเฉพาะในเครื่องคุณเท่านั้น)</label>
+          <input type="password" id="aiApiKeyInput" placeholder="วาง API Key ที่นี่..." autocomplete="off" />
+          <small id="aiKeyHint">ขอ Gemini API Key ฟรีได้ที่ aistudio.google.com/apikey</small>
+        </div>
+
+        <div class="setting-row" style="margin-bottom:10px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:500;">
+            <input type="checkbox" id="aiAutoApplyCheck" checked style="width:17px; height:17px;" />
+            <span>สั่งเปลี่ยนเสียง / แต่งเสียงเข้า AE-20 อัตโนมัติเมื่อ AI ตอบ</span>
+          </label>
+        </div>
+
+        <div style="display:flex; gap:8px;">
+          <button id="btnAiSaveKey" class="primary" style="flex:1;">บันทึกการตั้งค่า</button>
+          <button id="btnAiClearChat">ล้างแชต</button>
+        </div>
+
+        <div class="ai-cap-box">
+          <strong>สิ่งที่ AI สั่ง AE-20 ได้จริง:</strong>
+          <ul>
+            <li>เปลี่ยนเสียง (U05 / 265 Preset โรงงาน / User)</li>
+            <li>ปรับคีย์ Transpose (C, Bb, Eb, F, ±1)</li>
+            <li>แต่งเสียง 4 Parts, Pan, Detune, 3-Band EQ, Reverb/Delay</li>
+            <li>ตั้งค่าปุ่ม S1 / S2 และเปิดคอร์ด 4 เสียง (M / m / 7)</li>
+            <li>ช่วยจัด Setlist เพลงใหม่เข้าแอปให้อัตโนมัติ</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- AI Chat Window -->
+      <div class="panel ai-chat-panel">
+        <div class="ai-quick-prompts">
+          <button type="button" class="ai-chip" data-prompt="ช่วยคัดเสียงที่ใช้งานจริงบ่อยสุด 6 เสียง (Sax, Flute, Brass, Synth, Strings) แล้วเอาไปวางลงหน้า Favorite 1 ให้เลย">⭐ จัด 6 เสียงใส่ Favorite 1</button>
+          <button type="button" class="ai-chip" data-prompt="แนะนำเสียงแซกซ์โซโล่อุ่นๆ สำหรับเพลงช้า แล้วเปลี่ยนเสียงให้เลย">🎷 แซกซ์โซโล่อุ่นๆ</button>
+          <button type="button" class="ai-chip" data-prompt="แต่งเสียง Synth ยุค 80s หนาๆ กว้างๆ Stereo + Reverb ฉ่ำๆ ส่งเข้าเครื่องเลย">🎹 แต่ง Synth 80s หนาๆ</button>
+          <button type="button" class="ai-chip" data-prompt="เปลี่ยนคีย์เป็น Alto Sax (Eb) และเปิดประสาน 4 เสียงคอร์ด Major">🎺 คีย์ Eb + คอร์ด Major</button>
+          <button type="button" class="ai-chip" data-prompt="เสียงตอนนี้ทึบไป ช่วยปรับ EQ ลด Low และเพิ่ม High ให้ใสขึ้นหน่อย">🎚️ ปรับ EQ ให้เสียงใสขึ้น</button>
+          <button type="button" class="ai-chip" data-prompt="ช่วยจัด Setlist เพลงเล่นงานแต่ง 5 เพลงพร้อมเลือกเสียงที่เหมาะให้เลย">📋 จัด Setlist งานแต่ง 5 เพลง</button>
+        </div>
+
+        <div id="aiChatMessages" class="ai-messages"></div>
+
+        <form id="aiChatForm" class="ai-input-row">
+          <input type="text" id="aiChatInput" placeholder="พิมพ์สั่ง AI เช่น 'ขอเสียง Trumpet พุ่งๆ', 'แต่งเสียงหวานๆ', 'เปลี่ยนคีย์ Bb'..." autocomplete="off" />
+          <button type="submit" id="btnAiSend" class="primary" style="min-width:92px; min-height:44px;">ส่ง ✨</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 3: MIDI FOOT CONTROLLER MAPPING SETTINGS -->
+  <section id="view-midi" class="hidden">
+    <div class="midi-settings-grid">
+      <div class="panel">
+        <div class="panel-title">
+          <span>ตั้งค่าปุ่มเหยียบไร้สาย (MIDI Foot Controller Mapping)</span>
+          <button id="btnResetMidiMap" style="font-size:12px; padding:6px 12px;">รีเซ็ตค่าเริ่มต้น</button>
+        </div>
+        <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">
+          รองรับแป้นเหยียบ MIDI ทุกรุ่น เช่น <strong>M-Vave Chocolate Plus</strong>, <strong>Boss FS-1-WL</strong> หรือ Foot Controller แบบ USB/BLE — กดปุ่ม <strong>MIDI Learn</strong> แล้วเหยียบปุ่มที่ต้องการบนแป้นเหยียบได้เลย (รองรับทั้ง CC, Program Change และ Note)
+        </p>
+
+        <div class="mapping-list" id="midiMappingList"></div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:18px;">
+        <div class="panel">
+          <div class="panel-title"><span>ตั้งค่าการรับ-ส่ง MIDI</span></div>
+
+          <div class="setting-row">
+            <label for="midiInSelect">อุปกรณ์ MIDI Input (แป้นเหยียบ)</label>
+            <select id="midiInSelect">
+              <option value="__ALL__">รับจากทุกอุปกรณ์ MIDI Input (แนะนำ)</option>
+            </select>
+            <small>เลือกเฉพาะแป้นเหยียบ หรือปล่อยไว้ที่ "ทุกอุปกรณ์" เพื่อให้เชื่อมต่ออัตโนมัติ</small>
+          </div>
+
+          <div class="setting-row">
+            <label for="midiOutChannel">MIDI Output Channel ของ AE-20</label>
+            <select id="midiOutChannel"></select>
+            <small>ค่ามาตรฐานของ Roland AE-20 คือ Channel 1</small>
+          </div>
+
+          <div class="setting-row">
+            <label for="ccTriggerMode">โหมดการรับค่า CC จากแป้นเหยียบ</label>
+            <select id="ccTriggerMode">
+              <option value="high">กดเมื่อ Value ≥ 64 (Momentary — มาตรฐาน)</option>
+              <option value="any">รับทุกค่า 0–127 (Toggle Pedal / M-Vave Toggle)</option>
+            </select>
+            <small>หากแป้นเหยียบส่งสลับ 127 / 0 ให้เปลี่ยนเป็นโหมด "รับทุกค่า"</small>
+          </div>
+
+          <div class="setting-row">
+            <label for="userBankMidiMode">รูปแบบ Bank Select ของ User Scene (U01–U12)</label>
+            <select id="userBankMidiMode">
+              <option value="official">มาตรฐาน Roland AE-20 (MSB 85 • LSB 0–11 • PC 0–49)</option>
+              <option value="linear">Linear 128 (MSB 85 • LSB 0–4 • PC 0–127 เช่น U05-01 = LSB 1, PC 72)</option>
+            </select>
+            <small>หากเปลี่ยนเสียง User แล้วไม่ตรงช่อง ให้สลับโหมดนี้แล้วลองกดส่งใหม่</small>
+          </div>
+
+          <div class="setting-row" style="margin-bottom:0;">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:500;">
+              <input type="checkbox" id="midiOmniCheck" style="width:18px; height:18px;" />
+              <span>รับทุก MIDI Channel (Omni Mode) สำหรับแป้นเหยียบ</span>
+            </label>
+            <small>เปิดไว้เพื่อให้แป้นเหยียบทำงานได้เสมอ ไม่ว่าจะตั้ง Channel ใด</small>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>MIDI Input Monitor (สัญญาณเข้าสด)</span>
+            <button id="btnClearMidiLog" class="icon-btn" style="padding:4px 10px;">ล้าง</button>
+          </div>
+          <div id="midiMonitor" class="midi-monitor">
+            <div style="color:#8e8e93;">รอสัญญาณ MIDI Input... กดเชื่อมต่อ MIDI แล้วลองเหยียบแป้นเหยียบ</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 4: .SVD PATCHER -->
+  <section id="view-patcher" class="hidden">
+    <div class="patcher-box">
+      <h2 style="font-size:20px; margin-bottom:6px;">AE-20 .SVD Patcher (Bank U05: U05-01 – U05-18)</h2>
+      <p style="font-size:13.5px; color:var(--text-muted);">
+        เลือกไฟล์ <strong>AE-20_BKUP@.SVD</strong> ต้นฉบับ ระบบจะเขียนทั้ง 18 สูตรเสียงลงช่องว่าง <strong>U05-01 ถึง U05-18</strong> โดยไม่ทับเสียงเดิมใน U01–U04 (ทำงาน Offline 100% บนเครื่องของคุณ)
+      </p>
+      <div class="dropzone" id="svdDropzone">
+        <strong id="svdFileLabel">คลิกเลือกไฟล์ AE-20_BKUP@.SVD หรือลากไฟล์มาวางที่นี่</strong>
+        <input type="file" id="svdFileInput" accept=".svd,.SVD,.txt" hidden />
+      </div>
+      <button id="btnGenerateSvd" class="primary" style="width:100%; padding:14px; font-size:15.5px;" disabled>
+        สร้างและดาวน์โหลดไฟล์ .SVD (U05-01 – U05-18)
+      </button>
+      <div id="svdConsole" class="console hidden"></div>
+    </div>
+  </section>
+</main>
+
+<!-- MODAL: ADD / EDIT SONG (KeyStage-Style Song + Sections) -->
+<div id="songModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="songModalTitle">
+  <div class="modal-card modal-wide">
+    <h3 id="songModalTitle">เพิ่มเพลงในเซ็ตลิสต์</h3>
+    <div class="modal-row-2">
+      <div class="modal-field">
+        <label for="songNameInput">ชื่อเพลง / คิว</label>
+        <input type="text" id="songNameInput" placeholder="เช่น 08. Careless Whisper" />
+      </div>
+      <div class="modal-field">
+        <label for="songBpmInput">ความเร็ว BPM (ไม่บังคับ)</label>
+        <input type="number" id="songBpmInput" min="40" max="240" placeholder="เช่น 120" />
+      </div>
+    </div>
+
+    <div class="modal-field">
+      <label for="songNoteInput">โน้ตเตือนบนเวที (ไม่บังคับ — เช่น Key / โครงสร้างเพลง)</label>
+      <input type="text" id="songNoteInput" placeholder="เช่น Key Dm • เปิด S2 ท่อนฮุค" />
+    </div>
+
+    <div class="modal-field">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <label>ท่อนเพลงและเสียงที่ใช้ (Sections — เพิ่มได้หลายท่อน)</label>
+        <button type="button" id="btnAddModalSection" class="primary" style="padding:4px 12px; font-size:12px;">+ เพิ่มท่อน</button>
+      </div>
+      <div id="songSectionsEditor" class="modal-sections-list"></div>
+    </div>
+
+    <div class="modal-actions">
+      <button id="btnCancelSongModal">ยกเลิก</button>
+      <button id="btnSaveSongModal" class="primary">บันทึกเพลง</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: NEW / RENAME SETLIST -->
+<div id="setlistModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="setlistModalTitle">
+  <div class="modal-card">
+    <h3 id="setlistModalTitle">สร้างเซ็ตลิสต์ใหม่</h3>
+    <div class="modal-field">
+      <label for="setlistNameInput">ชื่อเซ็ตลิสต์ / ชื่อวง / งาน</label>
+      <input type="text" id="setlistNameInput" placeholder="เช่น วง A (ร้านประจำ) หรือ งานแต่งโรงแรม" />
+    </div>
+    <div class="modal-actions">
+      <button id="btnCancelSetlistModal">ยกเลิก</button>
+      <button id="btnSaveSetlistModal" class="primary">บันทึก</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: EDIT FAVORITE SLOT -->
+<div id="favSlotModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="favSlotModalTitle">
+  <div class="modal-card modal-wide">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <h3 id="favSlotModalTitle">ตั้งค่าช่อง Favorite #1</h3>
+      <button id="btnFavTestMidi" class="primary" style="padding:6px 14px; font-size:13px;">▶ ทดสอบส่งเสียง</button>
+    </div>
+
+    <div class="modal-field">
+      <label for="favSourceType">แหล่งที่มาของ Scene บน AE-20</label>
+      <select id="favSourceType">
+        <option value="u05">สูตรเสียง U05 (U05-01 – U05-18 พร้อมชื่อและโน้ต)</option>
+        <option value="user">User Scene ในเครื่อง (U01–U12 • ช่อง 01–50)</option>
+        <option value="preset">Preset Scene โรงงาน (265 เสียง • P01–P12)</option>
+        <option value="custom">กำหนดรหัส MIDI เอง (MSB / LSB / PC)</option>
+      </select>
+    </div>
+
+    <!-- Source 1: U05 Picker -->
+    <div id="favSrcU05" class="modal-field">
+      <label for="favU05Select">เลือกสูตรเสียง Bank U05</label>
+      <select id="favU05Select"></select>
+    </div>
+
+    <!-- Source 2: User Scene U01-U12 / 01-50 -->
+    <div id="favSrcUser" class="modal-row-2 hidden">
+      <div class="modal-field">
+        <label for="favUserBank">User Bank (U01 – U12)</label>
+        <select id="favUserBank"></select>
+      </div>
+      <div class="modal-field">
+        <label for="favUserNum">หมายเลข Scene (01 – 50)</label>
+        <select id="favUserNum"></select>
+      </div>
+    </div>
+
+    <!-- Source 3: Preset Scene P01-P12 (Official 265 Scenes) -->
+    <div id="favSrcPreset" class="modal-row-2 hidden">
+      <div class="modal-field">
+        <label for="favPresetCat">หมวดเสียงโรงงาน (P01 – P12)</label>
+        <select id="favPresetCat"></select>
+      </div>
+      <div class="modal-field">
+        <label for="favPresetScene">ชื่อเสียง Preset</label>
+        <select id="favPresetScene"></select>
+      </div>
+    </div>
+
+    <!-- Source 4: Custom MSB / LSB / PC -->
+    <div id="favSrcCustom" class="modal-row-3 hidden">
+      <div class="modal-field">
+        <label for="favCustomMsb">Bank MSB (0–127)</label>
+        <input type="number" id="favCustomMsb" min="0" max="127" value="85" />
+      </div>
+      <div class="modal-field">
+        <label for="favCustomLsb">Bank LSB (0–127)</label>
+        <input type="number" id="favCustomLsb" min="0" max="127" value="0" />
+      </div>
+      <div class="modal-field">
+        <label for="favCustomPc">PC (0–127)</label>
+        <input type="number" id="favCustomPc" min="0" max="127" value="0" />
+      </div>
+    </div>
+
+    <div class="fav-midi-preview" id="favMidiPreview">
+      MIDI Preview: MSB 85 • LSB 1 • PC 72 (U05-01)
+    </div>
+
+    <div class="modal-field">
+      <label for="favSlotName">ชื่อปุ่มที่จะแสดงบนหน้า Favorite</label>
+      <input type="text" id="favSlotName" placeholder="เช่น Lead Alto Sax, Solo Tenor, Brass Hit" />
+    </div>
+
+    <div class="modal-row-2">
+      <div class="modal-field">
+        <label for="favSlotS1">รายละเอียดปุ่ม S1 (ปุ่มบน)</label>
+        <input type="text" id="favSlotS1" placeholder="เช่น X-Fade สลับ Mute, +1 Oct" />
+      </div>
+      <div class="modal-field">
+        <label for="favSlotS2">รายละเอียดปุ่ม S2 (ปุ่มล่าง)</label>
+        <input type="text" id="favSlotS2" placeholder="เช่น Fall, Harmony, Reverb+" />
+      </div>
+    </div>
+
+    <div class="modal-field">
+      <label for="favSlotNote">โน้ตเพิ่มเติม (ไม่บังคับ)</label>
+      <input type="text" id="favSlotNote" placeholder="เช่น Key Bb • ใช้เพลงเปิดวง" />
+    </div>
+
+    <div class="modal-field">
+      <label>สีป้ายหมวดหมู่ (ช่วยให้มองเห็นเร็วบนเวที)</label>
+      <div class="color-picker-row" id="favColorPicker">
+        <button type="button" class="color-dot active" data-color="blue" title="น้ำเงิน"></button>
+        <button type="button" class="color-dot" data-color="green" title="เขียว"></button>
+        <button type="button" class="color-dot" data-color="orange" title="ส้ม"></button>
+        <button type="button" class="color-dot" data-color="purple" title="ม่วง"></button>
+        <button type="button" class="color-dot" data-color="red" title="แดง"></button>
+        <button type="button" class="color-dot" data-color="neutral" title="เทา"></button>
+      </div>
+    </div>
+
+    <div class="modal-actions" style="justify-content:space-between;">
+      <button id="btnClearFavSlot" class="danger">ล้างช่องนี้</button>
+      <div style="display:flex; gap:8px;">
+        <button id="btnCancelFavSlot">ยกเลิก</button>
+        <button id="btnSaveFavSlot" class="primary">บันทึกช่องนี้</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: SAVE EDITED SCENE TO NEW USER SLOT -->
+<div id="saveUserSceneModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="saveUserModalTitle">
+  <div class="modal-card modal-wide">
+    <h3 id="saveUserModalTitle">💾 เซฟเสียงที่ปรับลงช่อง User ใหม่</h3>
+
+    <div class="modal-row-2">
+      <div class="modal-field">
+        <label for="saveUserBank">เลือก User Bank (U01 – U12)</label>
+        <select id="saveUserBank"></select>
+      </div>
+      <div class="modal-field">
+        <label for="saveUserNum">เลือกช่อง Scene (01 – 50)</label>
+        <select id="saveUserNum"></select>
+      </div>
+    </div>
+
+    <div class="save-guide-box">
+      <strong>วิธีที่ 1: เซฟลงเครื่อง AE-20 สดๆ ทันที (แนะนำ)</strong>
+      <ol style="margin:6px 0 0 18px; font-size:12.5px; line-height:1.6;">
+        <li>กดปุ่ม <strong>"ส่งค่าเข้าเครื่อง + บันทึกในแอป"</strong> ด้านล่าง (ชื่อและทั้ง 4 Part จะถูกส่งเข้า AE-20 ทันที)</li>
+        <li>บนตัว AE-20 กดปุ่ม <strong>MENU</strong> → เลือก <strong>Scene Write</strong> → หมุนไปช่อง <strong id="saveTargetSlotHint">U05-19</strong> แล้วกด <strong>MENU</strong> ยืนยัน</li>
+      </ol>
+    </div>
+
+    <div class="save-guide-box" style="background:#f5faff; border-color:#cce4ff; color:#0b4a8c;">
+      <strong>วิธีที่ 2: เขียนลงไฟล์ .SVD เพื่อ Restore ผ่าน Flash Drive</strong>
+      <p style="font-size:12.5px; margin-top:4px;">เลือกไฟล์ <code>AE-20_BKUP@.SVD</code> ต้นฉบับ แล้วระบบจะเขียนเสียงที่เพิ่งปรับลงช่อง <strong id="saveTargetSlotHint2">U05-19</strong> ให้ทันที</p>
+      <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button type="button" id="btnPickSvdForSave" style="padding:6px 12px; font-size:12.5px;">เลือกไฟล์ .SVD ต้นฉบับ</button>
+        <input type="file" id="saveSvdFileInput" accept=".svd,.SVD" hidden />
+        <button type="button" id="btnExportSingleSvd" class="primary" style="padding:6px 14px; font-size:12.5px;" disabled>ดาวน์โหลดไฟล์ .SVD ที่มีเสียงนี้</button>
+      </div>
+    </div>
+
+    <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+      <input type="checkbox" id="saveAlsoPinFav" checked style="width:17px; height:17px;" />
+      <span>เพิ่มเสียงนี้ลงหน้า Favorite ปัจจุบันอัตโนมัติด้วย</span>
+    </label>
+
+    <div class="modal-actions">
+      <button id="btnCancelSaveUser">ปิด</button>
+      <button id="btnConfirmSaveUser" class="primary">ส่งค่าเข้าเครื่อง + บันทึกในแอป</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: EDIT ON-SCREEN EXTRA BUTTON (S3+) -->
+<div id="extraBtnModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="extraBtnModalTitle">
+  <div class="modal-card">
+    <h3 id="extraBtnModalTitle">ตั้งค่าปุ่มเสริมบนจอ</h3>
+    <div class="modal-field">
+      <label for="extraBtnLabel">ชื่อปุ่ม</label>
+      <input type="text" id="extraBtnLabel" placeholder="เช่น S3: Harmony, Reverb Boost, Part 2" />
+    </div>
+    <div class="modal-field">
+      <label for="extraBtnAction">คำสั่งที่ส่งเข้า AE-20</label>
+      <select id="extraBtnAction">
+        <option value="harmony">Harmony ON/OFF (SysEx + CC#28)</option>
+        <option value="drone">Drone ON/OFF (SysEx)</option>
+        <option value="oct_up">Octave +1 / ปกติ (SysEx)</option>
+        <option value="oct_down">Octave -1 / ปกติ (SysEx)</option>
+        <option value="part_sw_0">เปิด/ปิด Part 1 Layer (SysEx)</option>
+        <option value="part_sw_1">เปิด/ปิด Part 2 Layer (SysEx)</option>
+        <option value="part_sw_2">เปิด/ปิด Part 3 Layer (SysEx)</option>
+        <option value="part_sw_3">เปิด/ปิด Part 4 Layer (SysEx)</option>
+        <option value="cc_65">Portamento เสียงเลื้อย ON/OFF (CC#65)</option>
+        <option value="cc_64">Hold / Sustain ค้างเสียง (CC#64)</option>
+        <option value="cc_91">Reverb Boost (CC#91: 35 ↔ 95)</option>
+        <option value="cc_93">Chorus Boost (CC#93: 15 ↔ 85)</option>
+        <option value="cc_custom">กำหนด MIDI CC เอง (Custom CC)</option>
+      </select>
+    </div>
+    <div id="extraBtnCustomCcRow" class="modal-row-3 hidden">
+      <div class="modal-field">
+        <label for="extraBtnCcNum">CC #</label>
+        <input type="number" id="extraBtnCcNum" min="0" max="127" value="91" />
+      </div>
+      <div class="modal-field">
+        <label for="extraBtnCcOff">ค่าปิด (Off)</label>
+        <input type="number" id="extraBtnCcOff" min="0" max="127" value="0" />
+      </div>
+      <div class="modal-field">
+        <label for="extraBtnCcOn">ค่าเปิด (On)</label>
+        <input type="number" id="extraBtnCcOn" min="0" max="127" value="127" />
+      </div>
+    </div>
+    <div class="modal-actions" style="justify-content:space-between;">
+      <button id="btnDeleteExtraBtn" class="danger">ลบปุ่มนี้</button>
+      <div style="display:flex; gap:8px;">
+        <button id="btnCancelExtraBtn">ยกเลิก</button>
+        <button id="btnSaveExtraBtn" class="primary">บันทึก</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="./ae20-scenes-data.js"></script>
+<script src="./ae20-samples-data.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
