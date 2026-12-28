@@ -65,6 +65,9 @@
           <button type="button" id="btnFitScreen" class="vp-btn" title="ย่อหน้า Favorite ให้พอดี 1 จอ iPad แนวนอน">📱 พอดีจอ</button>
           <button type="button" id="btnIphoneMode" class="vp-btn" title="โหมด iPhone 3 คอลัมน์">📱 iPhone</button>
         </div>
+        <div class="vp-row" style="margin-top:6px;">
+          <button type="button" id="btnPreGigSelfTest" class="vp-btn" style="flex:1;" title="ตรวจสอบระบบ Web MIDI, SysEx Ping, แบตเตอรี่ และ Offline Cache ก่อนขึ้นเวที">🩺 Pre-Gig Self-Test</button>
+        </div>
         <label class="vp-label" for="midiOutSelect">พอร์ต MIDI Out:</label>
         <select id="midiOutSelect" class="vp-select" aria-label="เลือก MIDI Out">
           <option value="">-- เลือก MIDI Out --</option>
@@ -274,7 +277,8 @@
             <input type="range" min="0" max="127" value="0" data-cc="5" class="cc-slider" />
           </div>
         </div>
-        <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnStageSelfTest" style="padding:5px 12px; font-size:12px;">🩺 Pre-Gig Self-Test</button>
           <button id="btnResetLiveCC" style="padding:5px 12px; font-size:12px;">รีเซ็ตค่า CC มาตรฐาน</button>
         </div>
       </details>
@@ -1452,11 +1456,30 @@
   </div>
 </div>
 
+<!-- MODAL: PRE-GIG SELF-TEST DIAGNOSTICS -->
+<div id="preGigSelfTestModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="selfTestTitle">
+  <div class="modal-card" style="max-width:520px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px;">
+      <h3 id="selfTestTitle" style="margin:0;">🩺 Pre-Gig Self-Test (ตรวจระบบก่อนขึ้นเวที)</h3>
+      <button type="button" id="btnCloseSelfTest" style="padding:4px 10px; font-size:12px;">✕ ปิด</button>
+    </div>
+    <div id="selfTestSummary" class="st-summary">กำลังตรวจสอบระบบ...</div>
+    <div id="selfTestResults" class="st-list"></div>
+    <div class="modal-actions" style="justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:14px;">
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" id="btnSelfTestReconnect" class="primary">🔌 Reconnect MIDI</button>
+        <button type="button" id="btnSelfTestCC120" class="danger">🔇 All Notes Off (CC#120)</button>
+      </div>
+      <button type="button" id="btnSelfTestRerun">🔄 ทดสอบซ้ำ</button>
+    </div>
+  </div>
+</div>
+
 <!-- TOAST -->
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="./ae20-scenes-data.js"></script>
 <script src="./ae20-samples-data.js"></script>
-<script src="./app.js"></script>
+<script type="module" src="./js/main.js"></script>
 </body>
 </html>

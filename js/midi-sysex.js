@@ -1,0 +1,938 @@
+// AE-20 Live Stage & Studio Suite — Module: js/midi-sysex.js
+import { S, bus } from "./state.js";
+import { applyChordVoicing, applyTranspose, detectS1S2FromCc, getSongSections, hudState, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, renderMiniHud, renderTransposeUI, resolveSceneRef, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, updateLiveBendDisplay, updateLiveNoteDisplay } from "./stage-setlist.js";
+import { FACTORY_PRESETS, clampMidi7, getActiveFavPage, onEditorAssignSysEx, onEditorCommonSysEx, onEditorPartRxSysEx, onEditorPartSysEx, populateUserNumDropdown, renderAllScenes, renderEditorPartsUI, renderFavorites, saveFavoritesState, saveUserSceneNames, scheduleAutoEditorSync, userSceneNames } from "./library-editor.js";
+import { MAPPING_ACTIONS, getActiveSetlist, lastTriggerTime, saveMidiConfig, showToast } from "./state.js";
+import { onEwiRotatorNote, onSmartHarmonizerNote } from "./audio-engine.js";
+// ============================================================================
+// MIDI Output (AE-20 Control)
+// ============================================================================
+function getDefaultTransposeForScene(name) {
+  const nm = (name || "").toLowerCase();
+  // C (0): 80s Synth Brass / Synth Brass explicitly stays C
+  if (/(80s?\s*synth\s*brass|synth\s*brass|80\s*synth)/.test(nm)) {
+    return { tr: 0, key: "C" };
+  }
+  // Bb (-2): Trumpet & Tenor Sax
+  if (/(trumpet|trp|tenor|ทรัมเป็ต|เทเนอร์)/.test(nm)) {
+    return { tr: -2, key: "Bb" };
+  }
+  // Eb (+3): Alto Sax, Baritone (Bari) Sax & Brass Section / 4-Horn
+  if (/(alto|bari|baritone|brass|4-horn|horn\s*sect|brs|บราส|อัลโต|บาริโทน)/.test(nm)) {
+    return { tr: 3, key: "Eb" };
+  }
+  // Default: C (0)
+  return { tr: 0, key: "C" };
+}
+
+let autoTransposeTimer = null;
+
+function sendProgramChange(scene) {
+  if (scene) {
+    const label = scene.slotLabel || scene.uSlot || formatAe20LiveSlot(scene.msb, scene.lsb, scene.pc);
+    if (typeof syncMiniHudScene === "function") {
+      syncMiniHudScene(label, scene.name || "");
+    }
+    // Auto-apply default instrument key (Alto/Brass -> Eb, Trumpet/Tenor -> Bb, Others -> C)
+    if (typeof applyTranspose === "function") {
+      const autoKey = getDefaultTransposeForScene(scene.name || "");
+      S.currentTranspose = autoKey.tr;
+      if (typeof renderTransposeUI === "function") renderTransposeUI();
+      clearTimeout(autoTransposeTimer);
+      if (S.selectedOut) {
+        autoTransposeTimer = setTimeout(() => {
+          applyTranspose(autoKey.tr, true);
+        }, 95);
+      }
+    }
+  }
+  if (!S.selectedOut || !scene) return;
+  const chOffset = Math.max(0, Math.min(15, (S.midiConfig.outChannel || 1) - 1));
+  S.selectedOut.send([0xB0 + chOffset, 0x00, scene.msb]);
+  S.selectedOut.send([0xB0 + chOffset, 0x20, scene.lsb]);
+  S.selectedOut.send([0xC0 + chOffset, scene.pc]);
+  if (sysexEnabled && typeof requestAe20MasterFxLevels === "function") {
+    setTimeout(() => requestAe20MasterFxLevels(), 90);
+  }
+  if (sysexEnabled && typeof scheduleAutoEditorSync === "function") {
+    scheduleAutoEditorSync();
+  }
+}
+
+function sendControlChange(cc, value) {
+  if (!S.selectedOut) return;
+  const chOffset = Math.max(0, Math.min(15, (S.midiConfig.outChannel || 1) - 1));
+  const v = Math.max(0, Math.min(127, parseInt(value, 10) || 0));
+  S.selectedOut.send([0xB0 + chOffset, cc & 0x7F, v]);
+}
+
+function sendPanic() {
+  if (!S.selectedOut) {
+    showToast("ยังไม่ได้เชื่อมต่อ MIDI Out");
+    return;
+  }
+  for (let ch = 0; ch < 16; ch++) {
+    S.selectedOut.send([0xB0 + ch, 123, 0]); // All Notes Off
+    S.selectedOut.send([0xB0 + ch, 120, 0]); // All Sound Off
+  }
+  showToast("ส่งคำสั่ง Panic (All Notes Off) แล้ว");
+}
+
+
+// ============================================================================
+// MIDI Foot Controller Mapping & MIDI Learn
+// ============================================================================
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+function formatNoteName(num) {
+  const octave = Math.floor(num / 12) - 1;
+  return `${NOTE_NAMES[num % 12]}${octave} (${num})`;
+}
+
+function formatMappingLabel(m) {
+  if (!m) return "ยังไม่กำหนด";
+  const chText = S.midiConfig.omniMode ? "Any Ch" : `Ch ${m.channel}`;
+  if (m.type === "cc") return `${chText} • CC #${m.number}`;
+  if (m.type === "pc") return `${chText} • PC #${m.number}`;
+  if (m.type === "note") return `${chText} • Note ${formatNoteName(m.number)}`;
+  return "ไม่ทราบค่า";
+}
+
+function renderStagePedalSummary() {
+  const box = document.getElementById("stagePedalSummary");
+  if (!box) return;
+  const items = [
+    { label: "PREV", m: S.midiConfig.mappings.prevSong },
+    { label: "NEXT", m: S.midiConfig.mappings.nextSong },
+    { label: "PANIC", m: S.midiConfig.mappings.panic }
+  ];
+  box.innerHTML = items
+    .map((x) => `<span class="pedal-chip"><strong>${x.label}:</strong> ${formatMappingLabel(x.m)}</span>`)
+    .join("");
+}
+
+function renderMidiSettings() {
+  // Output Channel Select
+  const chSel = document.getElementById("midiOutChannel");
+  if (!chSel.options.length) {
+    for (let c = 1; c <= 16; c++) {
+      const opt = document.createElement("option");
+      opt.value = String(c);
+      opt.textContent = `MIDI Channel ${c}${c === 1 ? " (ค่าเริ่มต้น AE-20)" : ""}`;
+      chSel.appendChild(opt);
+    }
+  }
+  chSel.value = String(S.midiConfig.outChannel || 1);
+  document.getElementById("ccTriggerMode").value = S.midiConfig.ccTriggerMode || "high";
+  document.getElementById("midiOmniCheck").checked = !!S.midiConfig.omniMode;
+  const ubModeSel = document.getElementById("userBankMidiMode");
+  if (ubModeSel) ubModeSel.value = S.midiConfig.userBankMidiMode || "official";
+
+  // Mapping Cards
+  const list = document.getElementById("midiMappingList");
+  list.innerHTML = "";
+
+  MAPPING_ACTIONS.forEach((act) => {
+    const m = S.midiConfig.mappings[act.key];
+    const isLearning = S.learningAction === act.key;
+
+    const card = document.createElement("div");
+    card.className = "mapping-card" + (isLearning ? " learning" : "");
+    card.innerHTML = `
+      <div class="mapping-info">
+        <div class="mapping-title">${act.title}</div>
+        <div class="mapping-desc">${act.desc}</div>
+        <div class="mapping-value ${m ? "" : "empty"}">
+          ${isLearning ? "กำลังรอสัญญาณจากแป้นเหยียบ..." : formatMappingLabel(m)}
+        </div>
+      </div>
+      <div class="mapping-actions">
+        <button class="btn-learn ${isLearning ? "learning" : "primary"}" data-learn="${act.key}">
+          ${isLearning ? "ยกเลิก Learn" : "MIDI Learn"}
+        </button>
+        <button data-clear="${act.key}" ${m ? "" : "disabled"}>ล้าง</button>
+      </div>
+    `;
+
+    card.querySelector(`[data-learn="${act.key}"]`).onclick = () => {
+      if (!S.midiAccess) {
+        initMIDI().then(() => startMidiLearn(act.key));
+        return;
+      }
+      if (S.learningAction === act.key) {
+        S.learningAction = null;
+        renderMidiSettings();
+      } else {
+        startMidiLearn(act.key);
+      }
+    };
+
+    card.querySelector(`[data-clear="${act.key}"]`).onclick = () => {
+      S.midiConfig.mappings[act.key] = null;
+      saveMidiConfig();
+      renderMidiSettings();
+      renderStagePedalSummary();
+      showToast(`ล้างการตั้งค่า ${act.title} แล้ว`);
+    };
+
+    list.appendChild(card);
+  });
+
+  renderStagePedalSummary();
+}
+
+function startMidiLearn(actionKey) {
+  S.learningAction = actionKey;
+  renderMidiSettings();
+  const act = MAPPING_ACTIONS.find((a) => a.key === actionKey);
+  showToast(`กำลังรอสัญญาณ MIDI Learn สำหรับ ${act ? act.title : actionKey}...`);
+}
+
+function appendMidiLog(portName, text) {
+  const now = new Date();
+  const timeStr = now.toTimeString().slice(0, 8);
+  S.midiLogs.unshift({ time: timeStr, port: portName, text });
+  if (S.midiLogs.length > 18) S.midiLogs.pop();
+
+  const mon = document.getElementById("midiMonitor");
+  if (!mon) return;
+  mon.innerHTML = S.midiLogs
+    .map(
+      (l) => `
+      <div class="midi-log-line">
+        <span><span class="tag">${l.text}</span> <span style="color:#a1a1a6;">(${l.port})</span></span>
+        <span class="time">${l.time}</span>
+      </div>`
+    )
+    .join("");
+}
+
+function handleMidiInputMessage(port, event) {
+  if (!event.data || event.data.length < 2) return;
+
+  const [status, d1, d2 = 0] = event.data;
+
+  // Always handle Roland AE-20 SysEx replies (even if a separate foot pedal is selected as inputId)
+  if (status === 0xF0) {
+    handleAe20SysEx(event.data);
+    return;
+  }
+
+  // Always read live Breath (CC#2/CC#11), Aftertouch (0xD0), Note On/Off, and Pitch Bend from ANY MIDI Input port
+  // (works even on Bluetooth MIDI / iPad / iPhone where port name may not contain "ae-20"!)
+  const cmdRaw = status & 0xF0;
+  if (cmdRaw === 0xB0 && (d1 === 2 || d1 === 11)) {
+    S.liveBreathLevel = d2;
+    S.liveNoteActive = d2 > 2;
+  } else if (cmdRaw === 0xD0) {
+    // Channel Pressure / Aftertouch (some AE-20 scenes send breath via Aftertouch)
+    S.liveBreathLevel = d1;
+    S.liveNoteActive = d1 > 2;
+  } else if (cmdRaw === 0x90) {
+    if (d2 > 0) {
+      S.liveNoteActive = true;
+      S.liveMidiNote = d1;
+      if (S.liveBreathLevel < d2) S.liveBreathLevel = d2;
+      if (typeof onSmartHarmonizerNote === "function") onSmartHarmonizerNote(d1);
+      if (typeof onEwiRotatorNote === "function") onEwiRotatorNote(d1, d2);
+      if (typeof updateLiveNoteDisplay === "function") updateLiveNoteDisplay(d1, true);
+    } else {
+      S.liveNoteActive = false;
+      S.liveBreathLevel = 0;
+      if (typeof updateLiveNoteDisplay === "function") updateLiveNoteDisplay(S.liveMidiNote, false);
+    }
+  } else if (cmdRaw === 0x80) {
+    S.liveNoteActive = false;
+    S.liveBreathLevel = 0;
+    if (typeof updateLiveNoteDisplay === "function") updateLiveNoteDisplay(S.liveMidiNote, false);
+  } else if (cmdRaw === 0xE0) {
+    // Live Pitch Bend / Bite sensor (-1.0 .. +1.0)
+    const raw14 = ((d2 & 0x7F) << 7) | (d1 & 0x7F);
+    S.livePitchBendNorm = (raw14 - 8192) / 8192;
+    if (typeof updateLiveBendDisplay === "function") updateLiveBendDisplay(S.livePitchBendNorm);
+  }
+
+  // Track Bank Select / Program Change / S1-S2 sent by AE-20 itself when user turns the dial on the instrument
+  const portLower = (port.name || "").toLowerCase();
+  const isAe20Port = portLower.includes("ae-20") || portLower.includes("aerophone") || portLower.includes("roland") || portLower.includes("bluetooth");
+  if (isAe20Port) {
+    if (cmdRaw === 0xB0 && d1 === 0) {
+      liveAe20State.msb = d2;
+    } else if (cmdRaw === 0xB0 && d1 === 32) {
+      liveAe20State.lsb = d2;
+    } else if (cmdRaw === 0xC0) {
+      liveAe20State.pc = d1;
+      updateLiveAe20Bar();
+      if (sysexEnabled) {
+        setTimeout(() => requestAe20SceneName(), 35);
+        scheduleAutoEditorSync();
+      }
+    } else if (cmdRaw === 0xB0) {
+      if (typeof detectS1S2FromCc === "function") {
+        detectS1S2FromCc(d1, d2);
+      }
+    }
+  }
+
+  // Filter foot-controller messages by selected input port unless __ALL__
+  if (S.midiConfig.inputId !== "__ALL__" && port.id !== S.midiConfig.inputId) {
+    return;
+  }
+
+  const cmd = status & 0xF0;
+  const ch = (status & 0x0F) + 1;
+
+  // Ignore Real-Time / Clock / Active Sensing (0xF1+)
+  if (status >= 0xF0) return;
+
+  let msg = null;
+  let logText = "";
+
+  if (cmd === 0xB0) {
+    msg = { type: "cc", channel: ch, number: d1, value: d2 };
+    logText = `Ch ${ch} | CC #${d1} | Val ${d2}`;
+  } else if (cmd === 0xC0) {
+    msg = { type: "pc", channel: ch, number: d1, value: 127 };
+    logText = `Ch ${ch} | PC #${d1}`;
+  } else if (cmd === 0x90 && d2 > 0) {
+    msg = { type: "note", channel: ch, number: d1, value: d2 };
+    logText = `Ch ${ch} | Note ${formatNoteName(d1)} | Vel ${d2}`;
+  } else {
+    return;
+  }
+
+  appendMidiLog(port.name || "MIDI In", logText);
+
+  // If MIDI Learn is active, capture this message!
+  if (S.learningAction) {
+    // For CC in "high" mode, ignore release value 0 so pressing & releasing doesn't confuse
+    if (msg.type === "cc" && S.midiConfig.ccTriggerMode === "high" && msg.value < 64) {
+      return;
+    }
+
+    const actKey = S.learningAction;
+    S.midiConfig.mappings[actKey] = {
+      type: msg.type,
+      channel: msg.channel,
+      number: msg.number
+    };
+    S.learningAction = null;
+    saveMidiConfig();
+    renderMidiSettings();
+    const act = MAPPING_ACTIONS.find((a) => a.key === actKey);
+    showToast(`บันทึก ${act.title} → ${formatMappingLabel(S.midiConfig.mappings[actKey])}`);
+    return;
+  }
+
+  // Otherwise check mapped actions
+  const now = Date.now();
+  for (const act of MAPPING_ACTIONS) {
+    const m = S.midiConfig.mappings[act.key];
+    if (!m) continue;
+    if (m.type !== msg.type || m.number !== msg.number) continue;
+    if (!S.midiConfig.omniMode && m.channel !== msg.channel) continue;
+
+    // CC threshold check
+    if (msg.type === "cc" && S.midiConfig.ccTriggerMode === "high" && msg.value < 64) {
+      continue;
+    }
+
+    // 250ms debounce to prevent double-trigger from foot switches
+    if (now - (lastTriggerTime[act.key] || 0) < 250) continue;
+    lastTriggerTime[act.key] = now;
+
+    executeMappedAction(act.key);
+  }
+}
+
+function executeMappedAction(actionKey) {
+  const songs = getActiveSetlist().songs;
+  if (actionKey === "nextSong") {
+    stepNext();
+  } else if (actionKey === "prevSong") {
+    stepPrev();
+  } else if (actionKey === "panic") {
+    sendPanic();
+  } else if (actionKey === "resendPC") {
+    if (songs[S.activeSongPos]) {
+      const sections = getSongSections(songs[S.activeSongPos]);
+      const sc = resolveSceneRef(sections[S.activeSectionPos]?.sceneRef);
+      sendProgramChange(sc);
+      showToast(`ส่งคำสั่ง ${sc.slotLabel} ซ้ำแล้ว`);
+    }
+  } else if (actionKey === "chordSolo") {
+    applyChordVoicing("solo");
+  } else if (actionKey === "chordMaj") {
+    applyChordVoicing("maj");
+  } else if (actionKey === "chordMin") {
+    applyChordVoicing("min");
+  } else if (actionKey === "chordDom7") {
+    applyChordVoicing("dom7");
+  }
+}
+
+// ============================================================================
+// Web MIDI Setup + Auto-Reconnect + Real-Time Roland AE-20 SysEx Engine
+// ============================================================================
+let sysexEnabled = false;
+let ae20DevId = 0x10; // Roland default Device ID (17 -> 0x10)
+let liveAe20State = { msb: 85, lsb: null, pc: null, name: "", battery: null };
+S.scanAbortFlag = false;
+let pendingNameResolver = null;
+
+async function initMIDI(silent = false) {
+  if (!navigator.requestMIDIAccess) {
+    if (!silent) {
+      alert("เบราว์เซอร์นี้ไม่รองรับ Web MIDI\n• บน Mac/PC: ใช้ Google Chrome หรือ Edge\n• บน iPad: ใช้ Web MIDI Browser หรือ Bluefy");
+    }
+    return;
+  }
+  try {
+    try {
+      S.midiAccess = await navigator.requestMIDIAccess({ sysex: true });
+      sysexEnabled = true;
+    } catch (_) {
+      S.midiAccess = await navigator.requestMIDIAccess({ sysex: false });
+      sysexEnabled = false;
+    }
+    refreshPorts();
+    S.midiAccess.onstatechange = () => {
+      const wasConnected = !!S.selectedOut;
+      refreshPorts();
+      if (!wasConnected && S.selectedOut) {
+        showToast(`เชื่อมต่อ ${S.selectedOut.name} อัตโนมัติแล้ว`);
+      }
+    };
+    if (!silent) {
+      const sysexTag = sysexEnabled ? " (SysEx พร้อมอ่านชื่อจริง)" : " (MIDI ปกติ)";
+      showToast(S.selectedOut ? `เชื่อมต่อ ${S.selectedOut.name}${sysexTag}` : `เชื่อมต่อ Web MIDI แล้ว${sysexTag}`);
+    }
+  } catch (err) {
+    if (!silent) {
+      alert("ไม่สามารถเข้าถึง MIDI ได้: " + err.message);
+    }
+  }
+}
+
+function refreshPorts() {
+  if (!S.midiAccess) return;
+
+  // MIDI Outputs — prioritize saved lastOutName, then AE-20 / Aerophone / Roland
+  const outSel = document.getElementById("midiOutSelect");
+  const prevOutId = outSel.value;
+  outSel.innerHTML = '<option value="">-- เลือก MIDI Out --</option>';
+  let aeId = "";
+  let savedId = "";
+  let firstId = "";
+
+  S.midiAccess.outputs.forEach((out) => {
+    const opt = document.createElement("option");
+    opt.value = out.id;
+    opt.textContent = out.name;
+    outSel.appendChild(opt);
+    if (!firstId) firstId = out.id;
+    const name = out.name || "";
+    const lower = name.toLowerCase();
+    if (S.midiConfig.lastOutName && name === S.midiConfig.lastOutName) {
+      savedId = out.id;
+    }
+    if (lower.includes("ae-20") || lower.includes("aerophone") || lower.includes("roland")) {
+      aeId = out.id;
+    }
+  });
+
+  if (prevOutId && S.midiAccess.outputs.has(prevOutId)) {
+    outSel.value = prevOutId;
+  } else if (savedId) {
+    outSel.value = savedId;
+  } else if (aeId) {
+    outSel.value = aeId;
+  } else if (firstId && S.midiAccess.outputs.size === 1) {
+    outSel.value = firstId;
+  }
+  updateOut();
+
+  // MIDI Inputs
+  const inSel = document.getElementById("midiInSelect");
+  inSel.innerHTML = '<option value="__ALL__">รับจากทุกอุปกรณ์ MIDI Input (แนะนำ)</option>';
+  S.midiAccess.inputs.forEach((inp) => {
+    const opt = document.createElement("option");
+    opt.value = inp.id;
+    opt.textContent = inp.name;
+    inSel.appendChild(opt);
+    inp.onmidimessage = (e) => handleMidiInputMessage(inp, e);
+  });
+
+  if (S.midiConfig.inputId !== "__ALL__" && S.midiAccess.inputs.has(S.midiConfig.inputId)) {
+    inSel.value = S.midiConfig.inputId;
+  } else {
+    inSel.value = "__ALL__";
+  }
+}
+
+function updateOut() {
+  const id = document.getElementById("midiOutSelect").value;
+  S.selectedOut = id && S.midiAccess ? S.midiAccess.outputs.get(id) : null;
+  if (S.selectedOut && S.selectedOut.name) {
+    S.midiConfig.lastOutName = S.selectedOut.name;
+    saveMidiConfig();
+  }
+  document.getElementById("midiDot").classList.toggle("ok", !!S.selectedOut);
+  const connBtn = document.getElementById("btnConnect");
+  if (connBtn) connBtn.classList.toggle("connected", !!S.selectedOut);
+  document.getElementById("midiText").textContent = S.selectedOut
+    ? S.selectedOut.name.replace(/^Roland\s+/i, "")
+    : "เชื่อมต่อ AE-20";
+  const banner = document.getElementById("midiQuickBanner");
+  if (banner) {
+    banner.classList.toggle("hidden", !!S.selectedOut);
+  }
+  const liveBar = document.getElementById("ae20LiveBar");
+  if (liveBar) {
+    liveBar.classList.toggle("hidden", !S.selectedOut);
+  }
+  if (typeof renderMiniHud === "function") {
+    renderMiniHud();
+  }
+  if (S.selectedOut && sysexEnabled) {
+    enableAe20LiveSync();
+  } else if (S.selectedOut) {
+    document.getElementById("liveAe20Name").textContent = "เชื่อมต่อแล้ว (เบราว์เซอร์ไม่ได้เปิดสิทธิ์ SysEx)";
+  }
+}
+
+// --- Roland AE-20 SysEx Helpers (Model ID: 00 00 00 7D) ---
+function rolandChecksum(bytes) {
+  let sum = 0;
+  for (let i = 0; i < bytes.length; i++) sum += bytes[i];
+  return (128 - (sum % 128)) & 0x7F;
+}
+
+function sendAe20RQ1(addr4, size4) {
+  if (!S.selectedOut || !sysexEnabled) return false;
+  const payload = [...addr4, ...size4];
+  const sum = rolandChecksum(payload);
+  S.selectedOut.send([0xF0, 0x41, ae20DevId, 0x00, 0x00, 0x00, 0x7D, 0x11, ...payload, sum, 0xF7]);
+  return true;
+}
+
+function sendAe20DT1(addr4, dataBytes) {
+  if (!S.selectedOut || !sysexEnabled) return false;
+  const payload = [...addr4, ...dataBytes];
+  const sum = rolandChecksum(payload);
+  S.selectedOut.send([0xF0, 0x41, ae20DevId, 0x00, 0x00, 0x00, 0x7D, 0x12, ...payload, sum, 0xF7]);
+  return true;
+}
+
+function requestAe20Setup() {
+  // [Setup] 00 10 00 00, size 8 bytes: MSB, LSB, PC, Fav, res, res, Battery, TxEdit
+  sendAe20RQ1([0x00, 0x10, 0x00, 0x00], [0x00, 0x00, 0x00, 0x08]);
+}
+
+function requestAe20SceneName() {
+  // [Temporary Scene Common] 01 00 00 00, size 16 bytes: NAME 1..16
+  sendAe20RQ1([0x01, 0x00, 0x00, 0x00], [0x00, 0x00, 0x00, 0x10]);
+}
+
+function requestAe20MasterFxLevels() {
+  if (!S.selectedOut || !sysexEnabled) return;
+  sendAe20RQ1([0x01, 0x00, 0x72, 0x00], [0x00, 0x00, 0x00, 0x03]); // Reverb
+  setTimeout(() => sendAe20RQ1([0x01, 0x00, 0x71, 0x00], [0x00, 0x00, 0x00, 0x03]), 35); // Delay
+  setTimeout(() => sendAe20RQ1([0x01, 0x00, 0x70, 0x00], [0x00, 0x00, 0x00, 0x03]), 70); // Chorus
+}
+
+function enableAe20LiveSync() {
+  if (!S.selectedOut || !sysexEnabled) return;
+  // Turn ON Transmit Edit Data (00 10 00 07 = 1) so AE-20 pushes live changes
+  sendAe20DT1([0x00, 0x10, 0x00, 0x07], [0x01]);
+  setTimeout(() => requestAe20Setup(), 40);
+  setTimeout(() => requestAe20SceneName(), 110);
+  setTimeout(() => sendAe20RQ1([0x00, 0x00, 0x00, 0x77], [0x00, 0x00, 0x00, 0x01]), 170);
+  setTimeout(() => requestAe20MasterFxLevels(), 230);
+}
+
+function formatAe20LiveSlot(msb, lsb, pc) {
+  if (msb === 85 && lsb !== null && pc !== null) {
+    if (lsb >= 0 && lsb <= 11) {
+      return `U${String(lsb + 1).padStart(2, "0")}-${String(pc + 1).padStart(2, "0")}`;
+    }
+    if (lsb >= 64 && lsb <= 75) {
+      return `P${String(lsb - 63).padStart(2, "0")}-${String(pc + 1).padStart(2, "0")}`;
+    }
+  }
+  return pc !== null ? `PC ${pc}` : "--";
+}
+
+function updateLiveAe20Bar() {
+  const slotEl = document.getElementById("liveAe20Slot");
+  const nameEl = document.getElementById("liveAe20Name");
+  const midiEl = document.getElementById("liveAe20Midi");
+  const batEl = document.getElementById("liveAe20Battery");
+  if (!slotEl || !nameEl) return;
+
+  const slotLabel = formatAe20LiveSlot(liveAe20State.msb, liveAe20State.lsb, liveAe20State.pc);
+  slotEl.textContent = slotLabel;
+  nameEl.textContent = liveAe20State.name || "แตะ 'อ่านเสียงปัจจุบัน' เพื่อซิงก์จากเครื่อง";
+  midiEl.textContent =
+    liveAe20State.lsb !== null && liveAe20State.pc !== null
+      ? `(MSB:${liveAe20State.msb} LSB:${liveAe20State.lsb} PC:${liveAe20State.pc})`
+      : "";
+
+  if (liveAe20State.battery !== null && batEl) {
+    batEl.textContent = `🔋 ${liveAe20State.battery}/4`;
+    batEl.classList.remove("hidden");
+  }
+  if (typeof renderMiniHud === "function") {
+    if (liveAe20State.name) hudState.name = liveAe20State.name;
+    if (slotLabel && slotLabel !== "--") hudState.slot = slotLabel;
+    hudState.battery = liveAe20State.battery;
+    renderMiniHud();
+  }
+}
+
+function handleAe20SysEx(bytes) {
+  // Check Roland AE-30/AE-20 DT1 header: F0 41 dev 00 00 00 7D 12 aa bb cc dd ... sum F7
+  if (bytes.length < 14) return;
+  if (
+    bytes[0] !== 0xF0 ||
+    bytes[1] !== 0x41 ||
+    bytes[3] !== 0x00 ||
+    bytes[4] !== 0x00 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x7D ||
+    bytes[7] !== 0x12
+  ) {
+    return;
+  }
+
+  ae20DevId = bytes[2];
+  const a0 = bytes[8], a1 = bytes[9], a2 = bytes[10], a3 = bytes[11];
+  const dataBytes = bytes.slice(12, bytes.length - 2); // strip checksum & F7
+
+  // 0. [System Common] 00 00 00 77 -> System Transpose (59..70 = -5..+6)
+  if (a0 === 0x00 && a1 === 0x00 && a2 === 0x00 && a3 === 0x77 && dataBytes.length >= 1) {
+    if (typeof syncTransposeFromAe20 === "function") {
+      syncTransposeFromAe20(dataBytes[0] - 64);
+    }
+    return;
+  }
+
+  // 0b. [System Common] 00 00 00 3E..42 -> Breath Curve (3E), Bite Control Mode (41), Bite Sense (42)
+  if (a0 === 0x00 && a1 === 0x00 && a2 === 0x00 && a3 >= 0x3E && a3 <= 0x42 && dataBytes.length >= 1) {
+    if (typeof onBreathBiteSysEx === "function") {
+      onBreathBiteSysEx(a3, dataBytes);
+    }
+    return;
+  }
+
+  // 1. [Setup] 00 10 00 xx
+  if (a0 === 0x00 && a1 === 0x10 && a2 === 0x00) {
+    let sceneChanged = false;
+    for (let i = 0; i < dataBytes.length; i++) {
+      const offset = a3 + i;
+      const val = dataBytes[i];
+      if (offset === 0x00) { liveAe20State.msb = val; sceneChanged = true; }
+      else if (offset === 0x01) { liveAe20State.lsb = val; sceneChanged = true; }
+      else if (offset === 0x02) { liveAe20State.pc = val; sceneChanged = true; }
+      else if (offset === 0x06) { liveAe20State.battery = val; }
+      else if (offset === 0x11 && typeof syncHudFromSetupSwitch === "function") { syncHudFromSetupSwitch("drone", !!val); }
+      else if (offset === 0x12 && typeof syncHudFromSetupSwitch === "function") { syncHudFromSetupSwitch("harmony", !!val); }
+    }
+    updateLiveAe20Bar();
+    bus.dispatchEvent(new CustomEvent("ae20:setup", { detail: { ...liveAe20State } }));
+    if (sceneChanged && !pendingNameResolver) {
+      setTimeout(() => requestAe20SceneName(), 35);
+      scheduleAutoEditorSync();
+    }
+    return;
+  }
+
+  // 2. [Temporary Scene Common] 01 00 00 00 -> 16 ASCII bytes Scene Name
+  if (a0 === 0x01 && a1 === 0x00 && a2 === 0x00 && a3 === 0x00 && dataBytes.length >= 16) {
+    let nm = "";
+    for (let i = 0; i < 16; i++) {
+      const code = dataBytes[i];
+      if (code >= 32 && code <= 126) nm += String.fromCharCode(code);
+    }
+    nm = nm.trim();
+    liveAe20State.name = nm || "(ไม่มีชื่อ)";
+    updateLiveAe20Bar();
+
+    // Also auto-update userSceneNames if currently on a User Bank (LSB 0..11)
+    if (liveAe20State.msb === 85 && liveAe20State.lsb >= 0 && liveAe20State.lsb <= 11 && liveAe20State.pc !== null) {
+      const idx = liveAe20State.lsb * 50 + liveAe20State.pc;
+      if (nm && nm !== "INIT SCENE") {
+        userSceneNames[String(idx)] = nm;
+        saveUserSceneNames();
+      }
+    }
+
+    if (pendingNameResolver) {
+      const fn = pendingNameResolver;
+      pendingNameResolver = null;
+      fn(nm);
+    }
+
+    // If full Scene Common (28+ bytes) arrived, sync Scene Editor Common fields
+    if (dataBytes.length >= 28 && typeof onEditorCommonSysEx === "function") {
+      onEditorCommonSysEx(nm, dataBytes);
+    }
+    return;
+  }
+
+  // 3. [S1 / S2 Button Assign] 01 00 01 00 (S1) or 01 00 02 00 (S2)
+  if (a0 === 0x01 && a1 === 0x00 && (a2 === 0x01 || a2 === 0x02) && a3 === 0x00 && dataBytes.length >= 7) {
+    if (typeof onEditorAssignSysEx === "function") {
+      onEditorAssignSysEx(a2 === 0x01 ? "s1" : "s2", dataBytes);
+    }
+    return;
+  }
+
+  // 4. [Scene Part 1..4] 01 00 30..33 00 -> Sync 4-Part Layer Editor
+  if (a0 === 0x01 && a1 === 0x00 && a2 >= 0x30 && a2 <= 0x33 && a3 === 0x00 && dataBytes.length >= 31) {
+    const partIdx = a2 - 0x30;
+    if (typeof onEditorPartSysEx === "function") {
+      onEditorPartSysEx(partIdx, dataBytes);
+    }
+    return;
+  }
+
+  // 5. [Scene Part 1..4 Rx S1/S2] 01 00 30..33 48 (2 bytes: Rx S1, Rx S2)
+  if (a0 === 0x01 && a1 === 0x00 && a2 >= 0x30 && a2 <= 0x33 && a3 === 0x48 && dataBytes.length >= 2) {
+    const partIdx = a2 - 0x30;
+    if (typeof onEditorPartRxSysEx === "function") {
+      onEditorPartRxSysEx(partIdx, dataBytes[0], dataBytes[1]);
+    }
+    return;
+  }
+
+  // 5b. [Scene Part 1..4 X-Fade] 01 00 30..33 59 (5 bytes: Low, Up, FadeLow, FadeUp, Pos)
+  if (a0 === 0x01 && a1 === 0x00 && a2 >= 0x30 && a2 <= 0x33 && a3 === 0x59 && dataBytes.length >= 5) {
+    const partIdx = a2 - 0x30;
+    if (S.editorState.parts[partIdx]) {
+      S.editorState.parts[partIdx].xfLow = clampMidi7(dataBytes[0]);
+      S.editorState.parts[partIdx].xfUp = clampMidi7(dataBytes[1]);
+      S.editorState.parts[partIdx].xfFadeLow = clampMidi7(dataBytes[2]);
+      S.editorState.parts[partIdx].xfFadeUp = clampMidi7(dataBytes[3]);
+      S.editorState.parts[partIdx].xfPos = clampMidi7(dataBytes[4]);
+      renderEditorPartsUI();
+    }
+    return;
+  }
+
+  // 6. [Part EQ 1..4] 01 00 40..43 00 (4 bytes: Input, Low, Mid, High; 64 = 0 dB)
+  if (a0 === 0x01 && a1 === 0x00 && a2 >= 0x40 && a2 <= 0x43 && a3 === 0x00 && dataBytes.length >= 4) {
+    const partIdx = a2 - 0x40;
+    if (typeof onEditorPartEqSysEx === "function") {
+      onEditorPartEqSysEx(partIdx, dataBytes);
+    }
+    return;
+  }
+
+  // 7. [Master FX] 01 00 70 (Chorus), 71 (Delay), 72 (Reverb) — 3 bytes: Sw, Type, Level
+  if (a0 === 0x01 && a1 === 0x00 && a2 >= 0x70 && a2 <= 0x72 && a3 === 0x00 && dataBytes.length >= 3) {
+    if (typeof onEditorMasterFxSysEx === "function") {
+      onEditorMasterFxSysEx(a2, dataBytes);
+    }
+  }
+}
+
+function captureLiveAe20ToFavorite() {
+  if (!S.selectedOut) {
+    showToast("ยังไม่ได้เชื่อมต่อ AE-20");
+    return;
+  }
+  if (liveAe20State.lsb === null || liveAe20State.pc === null) {
+    requestAe20Setup();
+    setTimeout(() => requestAe20SceneName(), 60);
+    showToast("กำลังอ่านข้อมูลเสียงจาก AE-20 กรุณากดอีกครั้งใน 1 วินาที");
+    return;
+  }
+
+  const slotLabel = formatAe20LiveSlot(liveAe20State.msb, liveAe20State.lsb, liveAe20State.pc);
+  const name = liveAe20State.name || slotLabel;
+  const isPreset = liveAe20State.msb === 85 && liveAe20State.lsb >= 64 && liveAe20State.lsb <= 75;
+  const isUser = liveAe20State.msb === 85 && liveAe20State.lsb >= 0 && liveAe20State.lsb <= 11;
+
+  const page = getActiveFavPage();
+  let targetIdx = page.slots.findIndex((s) => s === null);
+  if (targetIdx === -1) {
+    page.slots.push(null);
+    targetIdx = page.slots.length - 1;
+  }
+
+  page.slots[targetIdx] = {
+    sourceType: isPreset ? "preset" : isUser ? "user" : "custom",
+    presetCat: isPreset ? (liveAe20State.lsb - 63) : undefined,
+    presetNo: isPreset ? (liveAe20State.pc + 1) : undefined,
+    userBank: isUser ? (liveAe20State.lsb + 1) : undefined,
+    userNum: isUser ? (liveAe20State.pc + 1) : undefined,
+    name,
+    note: `Captured Live (${slotLabel})`,
+    slotLabel,
+    msb: liveAe20State.msb,
+    lsb: liveAe20State.lsb,
+    pc: liveAe20State.pc,
+    color: isPreset ? "blue" : "green"
+  };
+
+  saveFavoritesState();
+  renderFavorites();
+  showToast(`★ บันทึก "${name}" (${slotLabel}) ลง ${page.name} ช่อง #${targetIdx + 1} แล้ว`);
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function waitForAe20SceneName(timeoutMs = 320) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingNameResolver = null;
+      resolve(null);
+    }, timeoutMs);
+    pendingNameResolver = (nm) => {
+      clearTimeout(timer);
+      resolve(nm);
+    };
+    requestAe20SceneName();
+  });
+}
+
+// Real-Time Hardware Bank Scanner via SysEx
+async function scanAe20BankRealTime() {
+  if (!S.selectedOut) {
+    showToast("กรุณาเชื่อมต่อ AE-20 ก่อนสแกน");
+    return;
+  }
+  if (!sysexEnabled) {
+    alert("เบราว์เซอร์นี้ไม่ได้เปิดสิทธิ์ MIDI SysEx จึงไม่สามารถสแกนอ่านชื่อจากเครื่องได้\n(แนะนำให้ใช้ Google Chrome บน Mac/PC หรือโหลดรายชื่อจากไฟล์ .SVD แทน)");
+    return;
+  }
+
+  const catFilter = document.getElementById("allScenesCat").value;
+  let targets = [];
+  let labelDesc = "";
+
+  if (catFilter.startsWith("U")) {
+    const bank = parseInt(catFilter.slice(1), 10);
+    labelDesc = `User Bank U${String(bank).padStart(2, "0")} (50 ช่อง)`;
+    for (let n = 1; n <= 50; n++) {
+      targets.push({ kind: "user", bank, num: n, msb: 85, lsb: bank - 1, pc: n - 1, slotLabel: `U${String(bank).padStart(2, "0")}-${String(n).padStart(2, "0")}` });
+    }
+  } else if (catFilter.startsWith("P")) {
+    const catNum = parseInt(catFilter.slice(1), 10);
+    const items = FACTORY_PRESETS.filter((p) => p.catNum === catNum);
+    labelDesc = `Preset หมวด P${String(catNum).padStart(2, "0")} (${items.length} ช่อง)`;
+    items.forEach((p) => {
+      targets.push({ kind: "preset", presetRef: p, msb: p.msb, lsb: p.lsb, pc: p.pc, slotLabel: p.slotLabel });
+    });
+  } else {
+    // Ask which User Bank to scan (1..12) so it's fast (~3-4 seconds per bank!)
+    const bankInput = prompt("ระบุหมายเลข User Bank ที่ต้องการสแกนชื่อจริงจาก AE-20 (1–12)\nหรือเลือกหมวด Preset จากช่องกรองก่อนกดสแกน:", "5");
+    if (!bankInput) return;
+    const bank = Math.max(1, Math.min(12, parseInt(bankInput, 10) || 1));
+    labelDesc = `User Bank U${String(bank).padStart(2, "0")} (50 ช่อง)`;
+    for (let n = 1; n <= 50; n++) {
+      targets.push({ kind: "user", bank, num: n, msb: 85, lsb: bank - 1, pc: n - 1, slotLabel: `U${String(bank).padStart(2, "0")}-${String(n).padStart(2, "0")}` });
+    }
+  }
+
+  S.scanAbortFlag = false;
+  const statusBar = document.getElementById("scanStatusBar");
+  const statusText = document.getElementById("scanStatusText");
+  statusBar.classList.remove("hidden");
+
+  let updated = 0;
+  for (let i = 0; i < targets.length; i++) {
+    if (S.scanAbortFlag) break;
+    const t = targets[i];
+    statusText.textContent = `กำลังสแกน ${labelDesc} — ${t.slotLabel} (${i + 1}/${targets.length})...`;
+
+    sendProgramChange({ msb: t.msb, lsb: t.lsb, pc: t.pc });
+    await sleepMs(45);
+    const realName = await waitForAe20SceneName(320);
+
+    if (realName !== null) {
+      if (t.kind === "user") {
+        const idx = (t.bank - 1) * 50 + (t.num - 1);
+        if (realName && realName !== "INIT SCENE") {
+          userSceneNames[String(idx)] = realName;
+          updated++;
+        } else {
+          delete userSceneNames[String(idx)];
+        }
+      } else if (t.kind === "preset" && t.presetRef && realName) {
+        t.presetRef.name = realName;
+        updated++;
+      }
+    }
+  }
+
+  statusBar.classList.add("hidden");
+  saveUserSceneNames();
+  populateUserNumDropdown();
+  renderAllScenes();
+  showToast(
+    S.scanAbortFlag
+      ? `หยุดสแกนแล้ว (อัปเดตไป ${updated} เสียง)`
+      : `สแกน ${labelDesc} สำเร็จ! อ่านชื่อจริงจากเครื่องได้ ${updated} เสียง`
+  );
+}
+
+
+function getMidiDiagnosticState() {
+  const outputs = S.midiAccess ? Array.from(S.midiAccess.outputs.values()).map((o) => o.name) : [];
+  const inputs = S.midiAccess ? Array.from(S.midiAccess.inputs.values()).map((i) => i.name) : [];
+  return {
+    supported: !!navigator.requestMIDIAccess,
+    connected: !!S.selectedOut,
+    sysexEnabled: !!sysexEnabled,
+    portName: S.selectedOut ? S.selectedOut.name : "",
+    outputs,
+    inputs,
+    battery: liveAe20State.battery,
+    liveState: { ...liveAe20State }
+  };
+}
+
+function pingAe20SysEx(timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    if (!S.selectedOut) {
+      return resolve({ ok: false, reason: "ยังไม่ได้เชื่อมต่อพอร์ต MIDI ของ AE-20" });
+    }
+    if (!sysexEnabled) {
+      return resolve({ ok: false, reason: "ยังไม่ได้รับสิทธิ์ SysEx (กรุณาเชื่อมต่อใหม่และกดอนุญาต SysEx)" });
+    }
+    const t0 = performance.now();
+    let done = false;
+    const onSetup = (ev) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const latencyMs = Math.max(1, Math.round(performance.now() - t0));
+      resolve({ ok: true, latencyMs, battery: ev.detail?.battery ?? liveAe20State.battery, state: ev.detail || { ...liveAe20State } });
+    };
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      bus.removeEventListener("ae20:setup", onSetup);
+      resolve({ ok: false, reason: `ไม่พบสัญญาณตอบกลับจาก AE-20 ภายใน ${timeoutMs} ms (เช็กสาย USB / BLE MIDI)` });
+    }, timeoutMs);
+    bus.addEventListener("ae20:setup", onSetup, { once: true });
+    sendAe20RQ1([0x00, 0x10, 0x00, 0x00], [0x00, 0x00, 0x00, 0x08]);
+  });
+}
+
+function sendAllSoundOffCC120() {
+  if (S.selectedOut) {
+    for (let ch = 0; ch < 16; ch++) {
+      S.selectedOut.send([0xB0 + ch, 120, 0]); // All Sound Off (CC#120)
+      S.selectedOut.send([0xB0 + ch, 123, 0]); // All Notes Off (CC#123)
+      S.selectedOut.send([0xB0 + ch, 64, 0]);  // Sustain Off
+    }
+    addMidiLog("TX", "All Sound Off (CC#120) + All Notes Off (Ch 1-16)");
+  }
+  sendPanic();
+}
+
+export { captureLiveAe20ToFavorite, enableAe20LiveSync, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, initMIDI, liveAe20State, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, sleepMs, sysexEnabled, updateOut };

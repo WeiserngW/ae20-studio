@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'ae20-studio-v86';
+const CACHE_VERSION = 'ae20-studio-v87';
 const FONT_CACHE = 'ae20-fonts-v1';
 
 const APP_SHELL = [
@@ -8,7 +8,14 @@ const APP_SHELL = [
   './ae20-scenes-data.js',
   './ae20-samples-data.js',
   './ae20-default-backup.json',
-  './app.js',
+  './js/state.js',
+  './js/midi-sysex.js',
+  './js/stage-setlist.js',
+  './js/library-editor.js',
+  './js/audio-engine.js',
+  './js/svd-patcher.js',
+  './js/ai-copilot.js',
+  './js/main.js',
   './manifest.json',
   './icons/icon.svg',
   './icons/icon-192.png',
