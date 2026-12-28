@@ -1,6 +1,6 @@
 // AE-20 Live Stage & Studio Suite — Module: js/ai-copilot.js
 import { S, bus } from "./state.js";
-import { SCENES_U05, STORAGE_KEYS, clampSceneIdx, loadStudioState, saveStudioState, showToast } from "./state.js";
+import { SCENES_U05, STORAGE_KEYS, clampSceneIdx, loadStudioState, sanitizeExportObject, saveStudioState, showToast } from "./state.js";
 import { AE20_QUICK_TONES, clampMidi7, customPatches, favGroupView, getActiveFavPage, loadFavoritesState, pushFullEditorToAe20, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderFavorites, saveFavoritesState } from "./library-editor.js";
 import { sendProgramChange, sysexEnabled } from "./midi-sysex.js";
 import { SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyTranspose, editorSnapA, formatTransposeBadge, hudState, renderMasterFxUI, renderSetlist, resolveSceneRef, snapshotEditorA } from "./stage-setlist.js";
@@ -676,7 +676,7 @@ function setCloudStatus(text, isOk = true) {
 }
 
 function collectCloudPayload() {
-  return {
+  return sanitizeExportObject({
     favorites: localStorage.getItem(STORAGE_KEYS.FAVORITES),
     studioData: localStorage.getItem(STORAGE_KEYS.STUDIO_DATA),
     midiConfig: localStorage.getItem(STORAGE_KEYS.MIDI_CONFIG),
@@ -685,7 +685,7 @@ function collectCloudPayload() {
     extraBtns: localStorage.getItem(STORAGE_KEYS.EXTRA_BTNS),
     snapshots: localStorage.getItem(SNAP_STORAGE_KEY),
     favGroupView: localStorage.getItem("ae20_u05_fav_group_view")
-  };
+  });
 }
 
 function scheduleCloudSyncPush() {

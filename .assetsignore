@@ -1,0 +1,7 @@
+*.SVD
+*.svd
+backups/
+netlify/
+netlify.toml
+package.json
+.DS_Store

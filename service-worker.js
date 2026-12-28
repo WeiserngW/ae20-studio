@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'ae20-studio-v87';
+const CACHE_VERSION = 'ae20-studio-v88';
 const FONT_CACHE = 'ae20-fonts-v1';
 
 const APP_SHELL = [
@@ -50,10 +50,15 @@ self.addEventListener('activate', (event) => {
 // Fetch: cache-first for fonts and app shell, with offline navigation fallback
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
-
   const url = new URL(request.url);
-  if (url.pathname.includes('/api/')) return;
+
+  // Strict Network-Only (no SW cache, no HTTP disk cache) for all /api/* serverless endpoints
+  if (/\/api(\/|$)/.test(url.pathname)) {
+    event.respondWith(fetch(request, { cache: 'no-store' }));
+    return;
+  }
+
+  if (request.method !== 'GET') return;
 
   // Google Fonts stylesheet & font files: Cache-First, then Network & Cache
   if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') {

@@ -1,6 +1,6 @@
 // AE-20 Live Stage & Studio Suite — Module: js/stage-setlist.js
 import { S, bus } from "./state.js";
-import { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, SCENES_U05, clampSceneIdx, clone, getActiveSetlist, saveMidiConfig, saveStudioState, showToast } from "./state.js";
+import { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, SCENES_U05, clampSceneIdx, clone, getActiveSetlist, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast } from "./state.js";
 import { FACTORY_PRESETS, calcUserSceneMidi, clampMidi7, extraPerfBtns, findFactoryTone, getPresetByCatAndNo, getUserSceneName, pushFullEditorToAe20, readFullSceneFromAe20, renderAe20FingeringNote, renderAllScenes, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderExtraPerfButtons, renderFavorites, renderLibrary, renderMixerConsole, renderPerformMixerDock, saveFavoritesState, scheduleAutoEditorSync, syncU05MidiMode, triggerExtraPerfButton } from "./library-editor.js";
 import { captureLiveAe20ToFavorite, enableAe20LiveSync, getMidiDiagnosticState, initMIDI, pingAe20SysEx, renderMidiSettings, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, sysexEnabled, updateOut } from "./midi-sysex.js";
 // ============================================================================
@@ -539,7 +539,7 @@ function saveSetlistModal() {
 // Export / Import Setlists (.json)
 // ============================================================================
 function exportBackupJson() {
-  const payload = {
+  const payload = sanitizeExportObject({
     app: "AE-20 Live Stage & Studio Suite",
     version: 3,
     exportedAt: new Date().toISOString(),
@@ -547,7 +547,7 @@ function exportBackupJson() {
     setlists: S.studioState.setlists,
     favorites: S.favoritesState,
     midiConfig: S.midiConfig
-  };
+  });
 
   const dateStr = new Date().toISOString().slice(0, 10);
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });

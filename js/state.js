@@ -281,4 +281,28 @@ function initPWA() {
 }
 
 
-export { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, MAPPING_ACTIONS, SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, getActiveSetlist, initPWA, lastTriggerTime, loadStudioState, saveMidiConfig, saveStudioState, showToast };
+const FORBIDDEN_EXPORT_KEYS = new Set([
+  "aiConfig",
+  "ae20_u05_ai_config_v1",
+  "geminiKey",
+  "claudeKey",
+  "apiKey",
+  "USER_GEMINI_API_KEY",
+  "GEMINI_API_KEY",
+  "USER_ANTHROPIC_API_KEY",
+  "ANTHROPIC_API_KEY"
+]);
+
+function sanitizeExportObject(input) {
+  if (!input || typeof input !== "object") return input;
+  if (Array.isArray(input)) return input.map(sanitizeExportObject);
+  const out = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (FORBIDDEN_EXPORT_KEYS.has(k) || /apikey|secret|token/i.test(k)) continue;
+    if (typeof v === "string" && /(AIzaSy[A-Za-z0-9_-]{25,}|sk-ant-[A-Za-z0-9_-]{20,})/.test(v)) continue;
+    out[k] = (v && typeof v === "object") ? sanitizeExportObject(v) : v;
+  }
+  return out;
+}
+
+export { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, MAPPING_ACTIONS, SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, getActiveSetlist, initPWA, lastTriggerTime, loadStudioState, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast };

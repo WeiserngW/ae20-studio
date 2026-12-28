@@ -1,13 +1,5 @@
-// Cloudflare Pages Function: GET / POST /api/cloud-sync
-// Bind a free Cloudflare KV Namespace named "AE20_SYNC" in Pages -> Settings -> Bindings
-
-function sanitizeProfile(raw) {
-  const clean = String(raw || "weiserng-ae20")
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, "")
-    .slice(0, 40);
-  return clean || "weiserng-ae20";
-}
+// Cloudflare Pages Function: GET / POST /api/cloud-sync (delegates to shared backend-core.js)
+import { buildCleanSyncRecord, sanitizeSyncProfile, stripSensitiveSyncFields } from "../_shared/backend-core.js";
 
 export async function onRequestOptions() {
   return new Response(null, { status: 204 });
@@ -19,12 +11,12 @@ export async function onRequestGet(context) {
     return Response.json({ exists: false, updatedAt: 0, data: null, note: "KV AE20_SYNC not bound yet" });
   }
   const url = new URL(request.url);
-  const profile = sanitizeProfile(url.searchParams.get("profile"));
+  const profile = sanitizeSyncProfile(url.searchParams.get("profile"));
   const raw = await env.AE20_SYNC.get(profile, "json");
   if (!raw) {
     return Response.json({ exists: false, profile, updatedAt: 0, data: null });
   }
-  return Response.json({ exists: true, profile, ...raw });
+  return Response.json({ exists: true, profile, ...raw, data: stripSensitiveSyncFields(raw.data) });
 }
 
 export async function onRequestPost(context) {
@@ -38,15 +30,9 @@ export async function onRequestPost(context) {
   } catch (_) {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const profile = sanitizeProfile(body?.profile);
-  if (!body || !body.data || typeof body.data !== "object") {
-    return Response.json({ error: "Missing sync data" }, { status: 400 });
-  }
-  const record = {
-    updatedAt: Number(body.updatedAt) || Date.now(),
-    device: String(body.device || "web").slice(0, 40),
-    data: body.data
-  };
-  await env.AE20_SYNC.put(profile, JSON.stringify(record));
-  return Response.json({ ok: true, profile, updatedAt: record.updatedAt });
+  const built = buildCleanSyncRecord(body);
+  if (!built.ok) return Response.json({ error: built.error }, { status: 400 });
+
+  await env.AE20_SYNC.put(built.profile, JSON.stringify(built.record));
+  return Response.json({ ok: true, profile: built.profile, updatedAt: built.record.updatedAt });
 }

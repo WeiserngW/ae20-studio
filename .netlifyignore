@@ -1,5 +1,6 @@
 *.SVD
 *.svd
+backups/
 flashdrive/
 functions/
 .DS_Store

@@ -187,23 +187,56 @@ function startMidiLearn(actionKey) {
   showToast(`กำลังรอสัญญาณ MIDI Learn สำหรับ ${act ? act.title : actionKey}...`);
 }
 
+// rAF-coalesced MIDI UI render scheduler (zero synchronous DOM writes inside onmidimessage)
+let midiUiRafId = 0;
+let midiUiDirtyLog = false;
+let midiUiDirtyNote = false;
+let midiUiDirtyBend = false;
+
+function flushMidiUiFrame() {
+  midiUiRafId = 0;
+  if (midiUiDirtyNote) {
+    midiUiDirtyNote = false;
+    if (typeof updateLiveNoteDisplay === "function") {
+      updateLiveNoteDisplay(S.liveMidiNote, S.liveNoteActive);
+    }
+  }
+  if (midiUiDirtyBend) {
+    midiUiDirtyBend = false;
+    if (typeof updateLiveBendDisplay === "function") {
+      updateLiveBendDisplay(S.livePitchBendNorm);
+    }
+  }
+  if (midiUiDirtyLog) {
+    midiUiDirtyLog = false;
+    const mon = document.getElementById("midiMonitor");
+    if (mon) {
+      mon.innerHTML = S.midiLogs
+        .map(
+          (l) => `
+      <div class="midi-log-line">
+        <span><span class="tag">${l.text}</span> <span style="color:#a1a1a6;">(${l.port})</span></span>
+        <span class="time">${l.time}</span>
+      </div>`
+        )
+        .join("");
+    }
+  }
+}
+
+function scheduleMidiUiFlush() {
+  if (!midiUiRafId && typeof requestAnimationFrame === "function") {
+    midiUiRafId = requestAnimationFrame(flushMidiUiFrame);
+  }
+}
+
 function appendMidiLog(portName, text) {
   const now = new Date();
   const timeStr = now.toTimeString().slice(0, 8);
   S.midiLogs.unshift({ time: timeStr, port: portName, text });
   if (S.midiLogs.length > 18) S.midiLogs.pop();
-
-  const mon = document.getElementById("midiMonitor");
-  if (!mon) return;
-  mon.innerHTML = S.midiLogs
-    .map(
-      (l) => `
-      <div class="midi-log-line">
-        <span><span class="tag">${l.text}</span> <span style="color:#a1a1a6;">(${l.port})</span></span>
-        <span class="time">${l.time}</span>
-      </div>`
-    )
-    .join("");
+  midiUiDirtyLog = true;
+  scheduleMidiUiFlush();
 }
 
 function handleMidiInputMessage(port, event) {
@@ -218,7 +251,7 @@ function handleMidiInputMessage(port, event) {
   }
 
   // Always read live Breath (CC#2/CC#11), Aftertouch (0xD0), Note On/Off, and Pitch Bend from ANY MIDI Input port
-  // (works even on Bluetooth MIDI / iPad / iPhone where port name may not contain "ae-20"!)
+  // State-only updates here; UI renders coalesce via requestAnimationFrame (60fps, zero DOM writes in onmidimessage)
   const cmdRaw = status & 0xF0;
   if (cmdRaw === 0xB0 && (d1 === 2 || d1 === 11)) {
     S.liveBreathLevel = d2;
@@ -234,21 +267,25 @@ function handleMidiInputMessage(port, event) {
       if (S.liveBreathLevel < d2) S.liveBreathLevel = d2;
       if (typeof onSmartHarmonizerNote === "function") onSmartHarmonizerNote(d1);
       if (typeof onEwiRotatorNote === "function") onEwiRotatorNote(d1, d2);
-      if (typeof updateLiveNoteDisplay === "function") updateLiveNoteDisplay(d1, true);
+      midiUiDirtyNote = true;
+      scheduleMidiUiFlush();
     } else {
       S.liveNoteActive = false;
       S.liveBreathLevel = 0;
-      if (typeof updateLiveNoteDisplay === "function") updateLiveNoteDisplay(S.liveMidiNote, false);
+      midiUiDirtyNote = true;
+      scheduleMidiUiFlush();
     }
   } else if (cmdRaw === 0x80) {
     S.liveNoteActive = false;
     S.liveBreathLevel = 0;
-    if (typeof updateLiveNoteDisplay === "function") updateLiveNoteDisplay(S.liveMidiNote, false);
+    midiUiDirtyNote = true;
+    scheduleMidiUiFlush();
   } else if (cmdRaw === 0xE0) {
     // Live Pitch Bend / Bite sensor (-1.0 .. +1.0)
     const raw14 = ((d2 & 0x7F) << 7) | (d1 & 0x7F);
     S.livePitchBendNorm = (raw14 - 8192) / 8192;
-    if (typeof updateLiveBendDisplay === "function") updateLiveBendDisplay(S.livePitchBendNorm);
+    midiUiDirtyBend = true;
+    scheduleMidiUiFlush();
   }
 
   // Track Bank Select / Program Change / S1-S2 sent by AE-20 itself when user turns the dial on the instrument
@@ -266,7 +303,7 @@ function handleMidiInputMessage(port, event) {
         setTimeout(() => requestAe20SceneName(), 35);
         scheduleAutoEditorSync();
       }
-    } else if (cmdRaw === 0xB0) {
+    } else if (cmdRaw === 0xB0 && d1 !== 2 && d1 !== 11) {
       if (typeof detectS1S2FromCc === "function") {
         detectS1S2FromCc(d1, d2);
       }
@@ -283,6 +320,12 @@ function handleMidiInputMessage(port, event) {
 
   // Ignore Real-Time / Clock / Active Sensing (0xF1+)
   if (status >= 0xF0) return;
+
+  // Avoid flooding foot-pedal log with 200Hz Breath CC#2 / Expression CC#11 unless MIDI view is open
+  if (cmd === 0xB0 && (d1 === 2 || d1 === 11) && !S.learningAction) {
+    const midiViewEl = document.getElementById("view-midi");
+    if (!midiViewEl || midiViewEl.classList.contains("hidden")) return;
+  }
 
   let msg = null;
   let logText = "";
@@ -930,7 +973,7 @@ function sendAllSoundOffCC120() {
       S.selectedOut.send([0xB0 + ch, 123, 0]); // All Notes Off (CC#123)
       S.selectedOut.send([0xB0 + ch, 64, 0]);  // Sustain Off
     }
-    addMidiLog("TX", "All Sound Off (CC#120) + All Notes Off (Ch 1-16)");
+    appendMidiLog("TX", "All Sound Off (CC#120) + All Notes Off (Ch 1-16)");
   }
   sendPanic();
 }

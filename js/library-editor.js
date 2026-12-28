@@ -1,6 +1,6 @@
 // AE-20 Live Stage & Studio Suite — Module: js/library-editor.js
 import { S, bus } from "./state.js";
-import { SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, showToast } from "./state.js";
+import { SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, sanitizeExportObject, showToast } from "./state.js";
 import { getDefaultTransposeForScene, liveAe20State, pendingNameResolver, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendControlChange, sendProgramChange, sleepMs, sysexEnabled } from "./midi-sysex.js";
 import { midiNumToName, renderBreathCurveSvg, renderMasterFxUI, renderSuperNaturalPanel, requestBreathBiteFromAe20, snapshotEditorA, updateBreathLiveDot, updatePerformSpectrum } from "./stage-setlist.js";
 import { scheduleCloudSyncPush } from "./ai-copilot.js";
@@ -1056,7 +1056,7 @@ function initFavorites() {
   const impFullInput = document.getElementById("fullBackupFileInput");
   if (expFullBtn) {
     expFullBtn.onclick = () => {
-      const payload = {
+      const payload = sanitizeExportObject({
         app: "AE-20 Live Stage & Studio",
         version: 1,
         exportedAt: new Date().toISOString(),
@@ -1070,7 +1070,7 @@ function initFavorites() {
           favGroupView: localStorage.getItem("ae20_u05_fav_group_view"),
           uiPrefs: localStorage.getItem("ae20_u05_ui_prefs_v2")
         }
-      };
+      });
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
