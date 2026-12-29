@@ -306,23 +306,15 @@ function sanitizeExportObject(input) {
   return out;
 }
 
-function getSoundEmoji(name, meta = {}) {
-  const raw = String(name || "").trim();
-  if (!raw || /^init\s*scene$/i.test(raw)) return "⚪";
-
-  const hay = `${raw} ${meta?.note || ""} ${meta?.category || ""} ${(meta?.parts || []).join(" ")}`.toLowerCase();
-  const catNum = Number(meta?.presetCat || 0);
-
-  // Specific expressive stage leads & signature sounds first
+function matchEmojiOnText(hay, catNum = 0) {
   if (/(guitar|rock\s*gt|overdrive|\bod\b|dist|strat|les\s*paul|shred|power\s*chord|dual\s*rock)/i.test(hay) || catNum === 10) return "🎸";
   if (/(harmonica|blues\s*harp|accordion|melodica|bandoneon|concertina)/i.test(hay)) return "🪗";
   if (/(bell|chime|kalimba|marimba|vibraphone|vibes|xylophone|glocken|celesta|music\s*box|steel\s*drum|handpan)/i.test(hay)) return "🔔";
   if (/(euro\s*synth|rave|trance|supersaw|edm|jump\s*brs|80s\s*jump|พร้อมตื๊ด)/i.test(hay)) return "🔥";
   if (/(ewi|fusion\s*ld|fusion\s*lead|brecker|synchro)/i.test(hay)) return "🚀";
-  if (/(synth\s*brass|80'?s\s*synth|d-50\s*brs|jp\s*brass|poly\s*brass)/i.test(hay)) return "⚡";
+  if (/(synth\s*brass|80'?s\s*synth|80s\s*city\s*pop|d-50\s*brs|jp\s*brass|poly\s*brass)/i.test(hay)) return "⚡";
   if (/(late\s*shift|dream|ethereal|ethrl|night|moon|ambient|warm\s*pad|space\s*pad|atmosphere)/i.test(hay)) return "🌙";
 
-  // Acoustic Instrument Families
   if (/(sax|alto|tenor|sopran|bari|แซก)/i.test(hay)) return "🎷";
   if (/(flugel|french\s*hrn|french\s*horn|\bhorn\b)/i.test(hay) && !/air\s*horn|4-horn/i.test(hay)) return "📯";
   if (/(trumpet|trombone|\btp\b|mute\s*tp|brass|\bbrs\b|4-horn|tuba|cornet|fanfare)/i.test(hay) || catNum === 6) return "🎺";
@@ -334,7 +326,22 @@ function getSoundEmoji(name, meta = {}) {
   if (/(\bbass\b|\bbs\b|sub\s*bass|synth\s*bs)/i.test(hay) && !/bassoon|bass\s*cl/i.test(hay)) return "🔊";
   if (/(organ|rotary|\bb3\b|piano|epiano|rhodes|wurli|clav|juno|jupiter|synth|saw|square|pulse|lead|pad|poly)/i.test(hay) || (catNum >= 1 && catNum <= 4) || catNum === 9) return "🎹";
   if (catNum === 5) return "🎷";
+  return null;
+}
 
+function getSoundEmoji(name, meta = {}) {
+  const raw = String(name || "").trim();
+  if (!raw || /^init\s*scene$/i.test(raw)) return "⚪";
+  const catNum = Number(meta?.presetCat || 0);
+
+  // Match primary title + note + category first, then fallback to layer parts
+  const primary = matchEmojiOnText(`${raw} ${meta?.note || ""} ${meta?.category || ""}`.toLowerCase(), catNum);
+  if (primary) return primary;
+
+  if (Array.isArray(meta?.parts) && meta.parts.length) {
+    const fromParts = matchEmojiOnText(meta.parts.join(" ").toLowerCase(), 0);
+    if (fromParts) return fromParts;
+  }
   return "🎵";
 }
 
