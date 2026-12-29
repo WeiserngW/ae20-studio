@@ -306,4 +306,44 @@ function sanitizeExportObject(input) {
   return out;
 }
 
-export { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, MAPPING_ACTIONS, SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, getActiveSetlist, initPWA, lastTriggerTime, loadStudioState, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast };
+function getSoundEmoji(name, meta = {}) {
+  const raw = String(name || "").trim();
+  if (!raw || /^init\s*scene$/i.test(raw)) return "⚪";
+
+  const hay = `${raw} ${meta?.note || ""} ${meta?.category || ""} ${(meta?.parts || []).join(" ")}`.toLowerCase();
+  const catNum = Number(meta?.presetCat || 0);
+
+  // Specific expressive stage leads & signature sounds first
+  if (/(guitar|rock\s*gt|overdrive|\bod\b|dist|strat|les\s*paul|shred|power\s*chord|dual\s*rock)/i.test(hay) || catNum === 10) return "🎸";
+  if (/(harmonica|blues\s*harp|accordion|melodica|bandoneon|concertina)/i.test(hay)) return "🪗";
+  if (/(bell|chime|kalimba|marimba|vibraphone|vibes|xylophone|glocken|celesta|music\s*box|steel\s*drum|handpan)/i.test(hay)) return "🔔";
+  if (/(euro\s*synth|rave|trance|supersaw|edm|jump\s*brs|80s\s*jump|พร้อมตื๊ด)/i.test(hay)) return "🔥";
+  if (/(ewi|fusion\s*ld|fusion\s*lead|brecker|synchro)/i.test(hay)) return "🚀";
+  if (/(synth\s*brass|80'?s\s*synth|d-50\s*brs|jp\s*brass|poly\s*brass)/i.test(hay)) return "⚡";
+  if (/(late\s*shift|dream|ethereal|ethrl|night|moon|ambient|warm\s*pad|space\s*pad|atmosphere)/i.test(hay)) return "🌙";
+
+  // Acoustic Instrument Families
+  if (/(sax|alto|tenor|sopran|bari|แซก)/i.test(hay)) return "🎷";
+  if (/(flugel|french\s*hrn|french\s*horn|\bhorn\b)/i.test(hay) && !/air\s*horn|4-horn/i.test(hay)) return "📯";
+  if (/(trumpet|trombone|\btp\b|mute\s*tp|brass|\bbrs\b|4-horn|tuba|cornet|fanfare)/i.test(hay) || catNum === 6) return "🎺";
+  if (/(erhu|shakuhachi|koto|sitar|duduk|hulusi|suona|pipa|shamisen|ethnic|bagpipe|shanai|zampona|quena)/i.test(hay) || catNum === 8) return "🏮";
+  if (/(flute|piccolo|clarinet|oboe|bassoon|recorder|whistle|ocarina|pan\s*flt|woodwind|ขลุ่ย)/i.test(hay)) return "🪈";
+  if (/(violin|viola|cello|contrabass|strings|\bstr\b|orchestra|orch|pizz|tremolo\s*str)/i.test(hay) || catNum === 7) return "🎻";
+  if (/(choir|vox|voice|vocal|scat|aah|ooh)/i.test(hay) || catNum === 11) return "🎤";
+  if (/(drum|perc|taiko|timpani)/i.test(hay) || catNum === 12) return "🥁";
+  if (/(\bbass\b|\bbs\b|sub\s*bass|synth\s*bs)/i.test(hay) && !/bassoon|bass\s*cl/i.test(hay)) return "🔊";
+  if (/(organ|rotary|\bb3\b|piano|epiano|rhodes|wurli|clav|juno|jupiter|synth|saw|square|pulse|lead|pad|poly)/i.test(hay) || (catNum >= 1 && catNum <= 4) || catNum === 9) return "🎹";
+  if (catNum === 5) return "🎷";
+
+  return "🎵";
+}
+
+function decorateSoundNameWithEmoji(name, meta = {}) {
+  const raw = String(name || "").trim();
+  if (!raw) return "";
+  // Skip if name already starts with an emoji / pictograph
+  if (/^[\p{Extended_Pictographic}\u2600-\u27BF]/u.test(raw)) return raw;
+  return `${getSoundEmoji(raw, meta)} ${raw}`;
+}
+
+export { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, MAPPING_ACTIONS, SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, decorateSoundNameWithEmoji, getActiveSetlist, getSoundEmoji, initPWA, lastTriggerTime, loadStudioState, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast };

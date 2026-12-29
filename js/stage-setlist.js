@@ -1,6 +1,6 @@
 // AE-20 Live Stage & Studio Suite — Module: js/stage-setlist.js
 import { S, bus } from "./state.js";
-import { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, SCENES_U05, clampSceneIdx, clone, getActiveSetlist, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast } from "./state.js";
+import { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, SCENES_U05, clampSceneIdx, clone, decorateSoundNameWithEmoji, getActiveSetlist, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast } from "./state.js";
 import { FACTORY_PRESETS, calcUserSceneMidi, clampMidi7, extraPerfBtns, findFactoryTone, getPresetByCatAndNo, getUserSceneName, pushFullEditorToAe20, readFullSceneFromAe20, renderAe20FingeringNote, renderAllScenes, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderExtraPerfButtons, renderFavorites, renderLibrary, renderMixerConsole, renderPerformMixerDock, saveFavoritesState, scheduleAutoEditorSync, syncU05MidiMode, triggerExtraPerfButton } from "./library-editor.js";
 import { captureLiveAe20ToFavorite, enableAe20LiveSync, getMidiDiagnosticState, initMIDI, midiClockState, pingAe20SysEx, renderMidiSettings, resetBiteDriftAlert, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, startMidiClockOut, stopMidiClockOut, sysexEnabled, updateOut } from "./midi-sysex.js";
 // ============================================================================
@@ -326,7 +326,7 @@ function updateHero() {
   document.getElementById("heroSlotBadge").textContent = sc.slotLabel;
   document.getElementById("heroSetlistBadge").textContent = `${activeSL.name} • เพลง ${S.activeSongPos + 1} / ${songs.length}`;
   document.getElementById("heroSongTitle").textContent = item.song;
-  document.getElementById("heroSceneTitle").textContent = `ท่อน [${curSec.label}] • Scene: ${sc.name}`;
+  document.getElementById("heroSceneTitle").textContent = `ท่อน [${curSec.label}] • Scene: ${decorateSoundNameWithEmoji(sc.name, sc)}`;
 
   const noteEl = document.getElementById("heroSongNote");
   if (item.note && item.note.trim()) {
@@ -1041,14 +1041,15 @@ function renderMiniHud() {
   if (dockS2) dockS2.classList.toggle("on-s2", !!hudState.s2);
 
   // Sync Perform Hero Bar & iPhone Stage Bar (Active Scene + Live Connection Dot + S1/S2)
-  const sceneLabel = hudState.name ? `${hudState.slot && hudState.slot !== "--" ? hudState.slot + " • " : ""}${hudState.name}` : "AE-20 Stage";
+  const decoratedHudName = hudState.name ? decorateSoundNameWithEmoji(hudState.name) : "";
+  const sceneLabel = decoratedHudName ? `${hudState.slot && hudState.slot !== "--" ? hudState.slot + " • " : ""}${decoratedHudName}` : "AE-20 Stage";
   const phName = document.getElementById("perfHeroSceneName");
-  if (phName && hudState.name) phName.textContent = sceneLabel;
+  if (phName && decoratedHudName) phName.textContent = sceneLabel;
   const phDot = document.getElementById("perfHeroDot");
   if (phDot) phDot.classList.toggle("ok", !!S.selectedOut);
 
   const iphName = document.getElementById("iphSceneName");
-  if (iphName && hudState.name) iphName.textContent = hudState.name;
+  if (iphName && decoratedHudName) iphName.textContent = decoratedHudName;
   const iphDot = document.getElementById("iphLiveDot");
   if (iphDot) iphDot.classList.toggle("ok", !!S.selectedOut);
   const iphS1 = document.getElementById("btnIphS1");

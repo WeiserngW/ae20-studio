@@ -1,6 +1,6 @@
 // AE-20 Live Stage & Studio Suite — Module: js/library-editor.js
 import { S, bus } from "./state.js";
-import { SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, sanitizeExportObject, showToast } from "./state.js";
+import { SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, decorateSoundNameWithEmoji, sanitizeExportObject, showToast } from "./state.js";
 import { getDefaultTransposeForScene, liveAe20State, pendingNameResolver, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendControlChange, sendProgramChange, sleepMs, sysexEnabled } from "./midi-sysex.js";
 import { midiNumToName, renderBreathCurveSvg, renderMasterFxUI, renderSuperNaturalPanel, requestBreathBiteFromAe20, snapshotEditorA, updateBreathLiveDot, updatePerformSpectrum } from "./stage-setlist.js";
 import { scheduleCloudSyncPush } from "./ai-copilot.js";
@@ -15,7 +15,7 @@ function renderLibrary() {
     card.className = "scene-card";
     card.innerHTML = `
       <div class="badge-row"><strong>${sc.uSlot}</strong><span>Bank U05</span></div>
-      <div style="font-size:15.5px; font-weight:600; margin-bottom:6px;">${sc.name}</div>
+      <div style="font-size:15.5px; font-weight:600; margin-bottom:6px;">${decorateSoundNameWithEmoji(sc.name, sc)}</div>
       <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">${sc.parts.join(" + ")}</div>
       <div style="font-size:11.5px; background:var(--surface-alt); padding:7px 9px; border-radius:7px; border:1px solid #f0f0f3;">
         <div><strong>S1:</strong> ${sc.s1}</div>
@@ -799,7 +799,7 @@ function renderFavorites() {
     `;
 
     card.querySelector(".fav-pad-slot-badge").textContent = slot.slotLabel || "SCENE";
-    card.querySelector(".fav-pad-name").textContent = slot.name;
+    card.querySelector(".fav-pad-name").textContent = decorateSoundNameWithEmoji(slot.name, slot);
 
     const noteContainer = card.querySelector(".fav-pad-note");
     const s1Text = (slot.s1 || "").trim();
@@ -1435,7 +1435,7 @@ function renderAllScenes() {
         <span class="all-scene-meta">MSB:${item.msb} LSB:${item.lsb} PC:${item.pc}</span>
       </div>
     `;
-    card.querySelector(".all-scene-name").textContent = item.name;
+    card.querySelector(".all-scene-name").textContent = decorateSoundNameWithEmoji(item.name, item);
     card.querySelector(".all-scene-cat").textContent = item.category;
 
     card.querySelector(".btn-pin-fav").onclick = (e) => {
