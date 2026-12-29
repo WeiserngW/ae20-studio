@@ -1096,4 +1096,107 @@ if (typeof window !== "undefined") {
   };
 }
 
-export { captureLiveAe20ToFavorite, enableAe20LiveSync, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, initMIDI, liveAe20State, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, sleepMs, startAe20BatteryWatchdog, sysexEnabled, updateBreathTelemetry, updateOut };
+// ============================================================================
+// Phase 4: Precision Drift-Compensated MIDI Clock Out (0xF8, 24 PPQN)
+// ============================================================================
+const midiClockState = {
+  enabled: false,
+  bpm: 120,
+  targetMode: "selected", // "selected" (AE-20 out) | "all" (broadcast all MIDI outputs)
+  sendTransport: false,   // optional 0xFA Start / 0xFC Stop
+  timerId: null,
+  nextTickTime: 0,
+  tickCount: 0,
+  sentTimestamps: []      // rolling window of last 96 tick timestamps for diagnostics/tests
+};
+
+function getMidiClockTargets() {
+  if (midiClockState.targetMode === "all" && S.midiAccess) {
+    return Array.from(S.midiAccess.outputs.values());
+  }
+  return S.selectedOut ? [S.selectedOut] : [];
+}
+
+function sendClockByteToTargets(byteVal, timestampMs) {
+  const targets = getMidiClockTargets();
+  for (const out of targets) {
+    try {
+      if (typeof timestampMs === "number") out.send([byteVal], timestampMs);
+      else out.send([byteVal]);
+    } catch (_) {
+      try { out.send([byteVal]); } catch (__) {}
+    }
+  }
+}
+
+function midiClockLookaheadStep() {
+  if (!midiClockState.enabled) return;
+  const now = performance.now();
+  const LOOKAHEAD_MS = 45;
+  const tickIntervalMs = 60000 / (Math.max(40, Math.min(240, midiClockState.bpm)) * 24);
+
+  // Guard against background tab suspension (>250ms behind): snap cleanly without burst
+  if (now - midiClockState.nextTickTime > 250) {
+    midiClockState.nextTickTime = now;
+  }
+
+  while (midiClockState.nextTickTime <= now + LOOKAHEAD_MS) {
+    const t = midiClockState.nextTickTime;
+    sendClockByteToTargets(0xF8, t);
+    midiClockState.sentTimestamps.push(t);
+    if (midiClockState.sentTimestamps.length > 96) midiClockState.sentTimestamps.shift();
+
+    if (midiClockState.tickCount % 24 === 0) {
+      const delayMs = Math.max(0, t - now);
+      setTimeout(() => {
+        if (midiClockState.enabled) {
+          bus.dispatchEvent(new CustomEvent("clock:beat", { detail: { bpm: midiClockState.bpm, tick: midiClockState.tickCount } }));
+        }
+      }, delayMs);
+    }
+    midiClockState.tickCount++;
+    midiClockState.nextTickTime += tickIntervalMs;
+  }
+}
+
+function startMidiClockOut(bpm) {
+  if (Number.isFinite(Number(bpm)) && Number(bpm) >= 40 && Number(bpm) <= 240) {
+    midiClockState.bpm = Math.round(Number(bpm));
+  } else if (S.activeBpm >= 40 && S.activeBpm <= 240) {
+    midiClockState.bpm = S.activeBpm;
+  }
+  if (midiClockState.timerId) clearInterval(midiClockState.timerId);
+  midiClockState.enabled = true;
+  midiClockState.tickCount = 0;
+  midiClockState.sentTimestamps = [];
+  midiClockState.nextTickTime = performance.now();
+  if (midiClockState.sendTransport) {
+    sendClockByteToTargets(0xFA); // MIDI Start (only when explicitly enabled)
+  }
+  midiClockLookaheadStep();
+  midiClockState.timerId = setInterval(midiClockLookaheadStep, 15);
+  bus.dispatchEvent(new CustomEvent("clock:state", { detail: { enabled: true, bpm: midiClockState.bpm } }));
+}
+
+function stopMidiClockOut() {
+  if (midiClockState.timerId) {
+    clearInterval(midiClockState.timerId);
+    midiClockState.timerId = null;
+  }
+  const wasEnabled = midiClockState.enabled;
+  midiClockState.enabled = false;
+  if (wasEnabled && midiClockState.sendTransport) {
+    sendClockByteToTargets(0xFC); // MIDI Stop (only when explicitly enabled)
+  }
+  bus.dispatchEvent(new CustomEvent("clock:state", { detail: { enabled: false, bpm: midiClockState.bpm } }));
+}
+
+function setMidiClockBpm(bpm) {
+  const clean = Math.max(40, Math.min(240, Math.round(Number(bpm) || 120)));
+  midiClockState.bpm = clean;
+  if (midiClockState.enabled) {
+    bus.dispatchEvent(new CustomEvent("clock:state", { detail: { enabled: true, bpm: clean } }));
+  }
+}
+
+export { captureLiveAe20ToFavorite, enableAe20LiveSync, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, initMIDI, liveAe20State, midiClockState, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, sleepMs, startAe20BatteryWatchdog, startMidiClockOut, stopMidiClockOut, sysexEnabled, updateBreathTelemetry, updateOut };

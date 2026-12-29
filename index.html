@@ -69,6 +69,7 @@
         </div>
         <div class="vp-row" style="margin-top:6px;">
           <button type="button" id="btnPreGigSelfTest" class="vp-btn" style="flex:1;" title="ตรวจสอบระบบ Web MIDI, SysEx Ping, แบตเตอรี่ และ Offline Cache ก่อนขึ้นเวที">🩺 Pre-Gig Self-Test</button>
+          <span id="wakeLockBadge" class="wakelock-pill wl-fallback" title="สถานะ Screen Wake Lock ป้องกันจอ iPad ดับระหว่างโชว์">🔆 Wake: Fallback</span>
         </div>
         <label class="vp-label" for="midiOutSelect">พอร์ต MIDI Out:</label>
         <select id="midiOutSelect" class="vp-select" aria-label="เลือก MIDI Out">
@@ -159,14 +160,76 @@
               <span class="bpm-dot" id="bpmDot"></span>
               <span id="heroBpmLabel">Tap BPM</span>
             </button>
+            <div class="clock-out-strip">
+              <span id="clockOutBeatLed" class="clock-beat-led" title="ไฟกะพริบจังหวะ MIDI Clock 24 PPQN"></span>
+              <button type="button" id="btnClockOutToggle" class="clock-out-btn" title="ส่งสัญญาณ MIDI Clock (0xF8, 24 PPQN) ให้ Delay ของ AE-20 หรือซินธ์ภายนอกเดินตรงจังหวะ Tap BPM">⏱ Clock Out</button>
+              <select id="clockOutTargetSel" class="clock-target-sel" aria-label="พอร์ตปลายทาง MIDI Clock" title="เลือกพอร์ตส่ง MIDI Clock">
+                <option value="selected">AE-20</option>
+                <option value="all">ทุกพอร์ต</option>
+              </select>
+              <label class="clock-tr-lbl" title="ส่ง Start (0xFA) / Stop (0xFC) ด้วยเมื่อเปิด/ปิด (ปิดเป็นค่าเริ่มต้นเพื่อไม่ให้ Sequencer ภายนอกเล่นเอง)">
+                <input type="checkbox" id="clockOutTransportChk" /> Start/Stop
+              </label>
+            </div>
           </div>
           <div class="hero-song" id="heroSongTitle">01. เพลงเปิดวง (Alto Lead)</div>
           <div class="hero-scene" id="heroSceneTitle">Scene: 01 Lead Alto Sax</div>
           <div class="hero-note hidden" id="heroSongNote"></div>
         </div>
         <div class="hero-quick-actions">
+          <button type="button" id="btnToggleLiveSculpt" class="sculpt-launch-btn" title="เปิดแผงปั้นเสียงสดมือเดียว (X-Y Morph Pad + Stage Fix Macros + Momentary FX)">🎛️ Live Sculpt</button>
           <button id="btnEditCurrentSong">แก้ไขเพลงนี้</button>
           <button id="btnResendPC" class="primary">ส่งคำสั่งเปลี่ยนเสียงซ้ำ</button>
+        </div>
+      </div>
+
+      <!-- PHASE 4: FAST LIVE SOUND SCULPTOR (One-Handed X-Y Pad + Stage Fix Macros + Momentary FX) -->
+      <div id="liveSculptDrawer" class="live-sculpt-drawer hidden" aria-label="แผงปั้นเสียงสด Live Sound Sculptor">
+        <div class="sculpt-grid">
+          <!-- A. Live X-Y Morph Pad -->
+          <div class="sculpt-xy-col">
+            <div class="sculpt-col-head">
+              <strong>🎯 Live X-Y Morph Pad</strong>
+              <button type="button" id="btnSculptSpringMode" class="sampler-mini-btn" title="Hold = ค้างตำแหน่งที่ปล่อยนิ้ว • Spring-Back = ดีดกลับจุดกึ่งกลางนุ่มๆ เมื่อปล่อยนิ้ว">📌 Mode: Hold</button>
+            </div>
+            <div class="sculpt-preset-row">
+              <button type="button" class="sculpt-preset-pill active" data-xypreset="tone_space">Tone × Space</button>
+              <button type="button" class="sculpt-preset-pill" data-xypreset="filter_bite">Filter Bite</button>
+              <button type="button" class="sculpt-preset-pill" data-xypreset="articulation">Articulation</button>
+              <button type="button" class="sculpt-preset-pill" data-xypreset="vibrato">Vibrato</button>
+            </div>
+            <div id="sculptXySurface" class="sculpt-xy-surface" title="ลากนิ้วปั้นเสียงสด • แตะสองครั้งติดกัน (Double-Tap) เพื่อรีเซ็ตกลับกึ่งกลาง (64)">
+              <div class="sculpt-xy-grid-h"></div>
+              <div class="sculpt-xy-grid-v"></div>
+              <div id="sculptXyPuck" class="sculpt-xy-puck"></div>
+            </div>
+            <div id="sculptXyReadout" class="sculpt-xy-readout">X (Cutoff CC#74): 64 • Y (Reverb CC#91): 40</div>
+          </div>
+
+          <!-- B. 1-Tap Stage Fix Macros & C. Momentary Live FX Strip -->
+          <div class="sculpt-macros-col">
+            <div class="sculpt-col-head">
+              <strong>⚡ 1-Tap "Stage Fix" Macros</strong>
+              <span style="font-size:11px; color:var(--text-muted);">แก้ปัญหาซาวด์หน้างานทันที</span>
+            </div>
+            <div class="stage-fix-grid">
+              <button type="button" class="stage-fix-btn" data-sfix="cut"><strong>✨ Cut Mix</strong><span>ใสพุ่งทะลุวง</span></button>
+              <button type="button" class="stage-fix-btn" data-sfix="warm"><strong>🎷 Warm / Smooth</strong><span>ลดบาดหู นุ่มลึก</span></button>
+              <button type="button" class="stage-fix-btn" data-sfix="dry"><strong>🏜️ Dry Stage</strong><span>ตัดก้องห้องบูม</span></button>
+              <button type="button" class="stage-fix-btn" data-sfix="solo"><strong>🚀 Big Solo</strong><span>โซโล่กว้าง+เลื้อย</span></button>
+              <button type="button" class="stage-fix-btn flat" data-sfix="flat"><strong>↺ Flat Reset</strong><span>คืนค่ากลาง (64)</span></button>
+            </div>
+
+            <div class="sculpt-col-head" style="margin-top:12px;">
+              <strong>🔥 Momentary Live FX (กดค้าง = ติด • ปล่อย = คืนค่า)</strong>
+            </div>
+            <div class="momentary-fx-grid">
+              <button type="button" id="btnMomRevThrow" class="mom-fx-btn" title="กดค้างสาดหาง Reverb (CC#91 → 115) ปล่อยแล้วคืนค่าเดิม">🌊 Reverb Throw</button>
+              <button type="button" id="btnMomPorta" class="mom-fx-btn" title="กดค้างเปิด Portamento รูดเสียง (CC#65 = 127)">〰️ Porta Hold</button>
+              <button type="button" id="btnMomLegato" class="mom-fx-btn" title="กดค้างเปิด Legato (CC#68 = 127)">🔗 Legato Hold</button>
+              <button type="button" id="btnMomSoloBoost" class="mom-fx-btn boost-toggle" title="แตะสลับเปิด/ปิดบูสต์ความดังโซโล่ (CC#11 = 127)">🔥 Solo Boost</button>
+            </div>
+          </div>
         </div>
       </div>
 

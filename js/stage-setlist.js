@@ -2,7 +2,7 @@
 import { S, bus } from "./state.js";
 import { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, SCENES_U05, clampSceneIdx, clone, getActiveSetlist, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast } from "./state.js";
 import { FACTORY_PRESETS, calcUserSceneMidi, clampMidi7, extraPerfBtns, findFactoryTone, getPresetByCatAndNo, getUserSceneName, pushFullEditorToAe20, readFullSceneFromAe20, renderAe20FingeringNote, renderAllScenes, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderExtraPerfButtons, renderFavorites, renderLibrary, renderMixerConsole, renderPerformMixerDock, saveFavoritesState, scheduleAutoEditorSync, syncU05MidiMode, triggerExtraPerfButton } from "./library-editor.js";
-import { captureLiveAe20ToFavorite, enableAe20LiveSync, getMidiDiagnosticState, initMIDI, pingAe20SysEx, renderMidiSettings, resetBiteDriftAlert, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, sysexEnabled, updateOut } from "./midi-sysex.js";
+import { captureLiveAe20ToFavorite, enableAe20LiveSync, getMidiDiagnosticState, initMIDI, midiClockState, pingAe20SysEx, renderMidiSettings, resetBiteDriftAlert, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, startMidiClockOut, stopMidiClockOut, sysexEnabled, updateOut } from "./midi-sysex.js";
 // ============================================================================
 // Rendering: Multiple Setlists & Stage Hero
 // ============================================================================
@@ -193,6 +193,7 @@ function startVisualBpm(bpm) {
     return;
   }
   S.activeBpm = cleanBpm;
+  setMidiClockBpm(cleanBpm);
   document.getElementById("heroBpmLabel").textContent = `${cleanBpm} BPM`;
   const dot = document.getElementById("bpmDot");
   const intervalMs = Math.round(60000 / cleanBpm);
@@ -263,6 +264,10 @@ function selectSection(secIdx, triggerMidi = true) {
   const sc = resolveSceneRef(sections[S.activeSectionPos].sceneRef);
   if (triggerMidi) {
     sendProgramChange(sc);
+  }
+  const secBpm = parseInt(sections[S.activeSectionPos]?.bpm || songs[S.activeSongPos]?.bpm, 10) || 0;
+  if (secBpm >= 40 && secBpm <= 240) {
+    startVisualBpm(secBpm);
   }
   updateHero();
 }
@@ -1896,7 +1901,66 @@ function initStageThemeAndLock() {
       S.extraBtnsEditMode = false;
       renderExtraPerfButtons();
     }
+    syncScreenWakeLock(!!(prefs.locked || prefs.dark));
   };
+
+  // Phase 4: Screen Wake Lock API bound to Stage Lock & Dark Stage (with graceful iPad Bluefy fallback)
+  let wakeLockSentinel = null;
+  let wakeLockWanted = true;
+
+  function updateWakeLockBadge(state) {
+    const badge = document.getElementById("wakeLockBadge");
+    if (!badge) return;
+    badge.classList.remove("wl-on", "wl-fallback", "wl-off");
+    if (state === "on") {
+      badge.classList.add("wl-on");
+      badge.textContent = "🔆 Wake Lock: ON";
+    } else if (state === "fallback") {
+      badge.classList.add("wl-fallback");
+      badge.textContent = "🔆 Wake: Fallback";
+    } else {
+      badge.classList.add("wl-off");
+      badge.textContent = "🔆 Wake: OFF";
+    }
+  }
+
+  async function syncScreenWakeLock(shouldHold) {
+    wakeLockWanted = !!shouldHold;
+    if (!wakeLockWanted) {
+      if (wakeLockSentinel) {
+        try { await wakeLockSentinel.release(); } catch (_) {}
+        wakeLockSentinel = null;
+      }
+      updateWakeLockBadge("off");
+      return;
+    }
+    if (!navigator.wakeLock || typeof navigator.wakeLock.request !== "function") {
+      updateWakeLockBadge("fallback");
+      return;
+    }
+    if (document.visibilityState === "hidden") return;
+    if (wakeLockSentinel && !wakeLockSentinel.released) {
+      updateWakeLockBadge("on");
+      return;
+    }
+    try {
+      wakeLockSentinel = await navigator.wakeLock.request("screen");
+      updateWakeLockBadge("on");
+      if (wakeLockSentinel && typeof wakeLockSentinel.addEventListener === "function") {
+        wakeLockSentinel.addEventListener("release", () => {
+          if (!wakeLockWanted) updateWakeLockBadge("off");
+        });
+      }
+    } catch (_) {
+      updateWakeLockBadge("fallback");
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && wakeLockWanted) {
+      syncScreenWakeLock(true);
+    }
+  });
 
   applyPrefs();
 
@@ -2838,4 +2902,336 @@ function initPreGigSelfTest() {
   }
 }
 
-export { BITE_MODE_LABELS, BREATH_CURVE_LABELS, CHORD_VOICINGS, SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyTranspose, bindEvents, breathBiteState, detectS1S2FromCc, editorSnapA, formatTransposeBadge, getSongSections, hudState, initChordVoicing, initEditorExtras, initFavQuickDock, initMiniHud, initPreGigSelfTest, initProWorkstationFeatures, initStageThemeAndLock, initTransposeControls, midiNumToName, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, populateSceneDropdown, renderBreathCurveSvg, renderMasterFxUI, renderMiniHud, renderSetlist, renderSuperNaturalPanel, renderTransposeUI, requestBreathBiteFromAe20, resolveSceneRef, runPreGigSelfTest, snapshotEditorA, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, updateBreathLiveDot, updateLiveBendDisplay, updateLiveNoteDisplay, updatePerformSpectrum };
+// ============================================================================
+// Phase 4: Precision MIDI Clock Out UI + Fast Live Sound Sculptor
+// ============================================================================
+const SCULPT_XY_PRESETS = {
+  tone_space:   { label: "Tone × Space", xCc: 74, xName: "Cutoff",    yCc: 91, yName: "Reverb",    xDef: 64, yDef: 40 },
+  filter_bite:  { label: "Filter Bite",  xCc: 74, xName: "Cutoff",    yCc: 71, yName: "Resonance", xDef: 64, yDef: 64 },
+  articulation: { label: "Articulation", xCc: 73, xName: "Attack",    yCc: 72, yName: "Release",   xDef: 64, yDef: 64 },
+  vibrato:      { label: "Vibrato",      xCc: 77, xName: "Vib Depth", yCc: 76, yName: "Vib Rate",  xDef: 64, yDef: 64 }
+};
+
+const STAGE_FIX_MACROS = {
+  cut:  { label: "Cut Mix",       ccs: [[74, 82], [73, 52], [91, 28]] },
+  warm: { label: "Warm / Smooth", ccs: [[74, 48], [72, 76], [93, 45]] },
+  dry:  { label: "Dry Stage",     ccs: [[91, 0],  [93, 0]] },
+  solo: { label: "Big Solo",      ccs: [[91, 92], [65, 127], [5, 38]] },
+  flat: { label: "Flat Reset",    ccs: [[71, 64], [72, 64], [73, 64], [74, 64], [75, 64], [76, 64], [77, 64], [78, 64], [65, 0], [5, 0], [91, 40], [93, 20]] }
+};
+
+const liveSculptState = {
+  presetKey: "tone_space",
+  springBack: false,
+  xVal: 64,
+  yVal: 40,
+  ccMemory: { 5: 0, 11: 100, 65: 0, 68: 0, 71: 64, 72: 64, 73: 64, 74: 64, 76: 64, 77: 64, 91: 40, 93: 20 },
+  soloBoostOn: false,
+  preBoostExpr: 100,
+  preThrowRev: 40,
+  activeMacro: null
+};
+
+function sendSculptCc(ccNum, val) {
+  const v = Math.max(0, Math.min(127, Math.round(val)));
+  liveSculptState.ccMemory[ccNum] = v;
+  sendControlChange(ccNum, v);
+  // Sync visible Live CC slider in view-stage if present
+  const sl = document.querySelector(`.cc-slider[data-cc="${ccNum}"]`);
+  if (sl) sl.value = String(v);
+  const lbl = document.getElementById(`ccVal${ccNum}`);
+  if (lbl) lbl.textContent = String(v);
+}
+
+function applyStageFixMacro(macroId) {
+  const m = STAGE_FIX_MACROS[macroId];
+  if (!m) return;
+  m.ccs.forEach(([cc, val]) => sendSculptCc(cc, val));
+  liveSculptState.activeMacro = macroId === "flat" ? null : macroId;
+
+  const p = SCULPT_XY_PRESETS[liveSculptState.presetKey];
+  if (p) {
+    liveSculptState.xVal = liveSculptState.ccMemory[p.xCc] ?? p.xDef;
+    liveSculptState.yVal = liveSculptState.ccMemory[p.yCc] ?? p.yDef;
+  }
+  document.querySelectorAll(".stage-fix-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.sfix === liveSculptState.activeMacro);
+  });
+  updateSculptXyVisual();
+  showToast(`⚡ Stage Fix → ${m.label}`);
+}
+
+function updateSculptXyVisual() {
+  const dot = document.getElementById("sculptXyPuck");
+  const readout = document.getElementById("sculptXyReadout");
+  const p = SCULPT_XY_PRESETS[liveSculptState.presetKey] || SCULPT_XY_PRESETS.tone_space;
+  const xPct = (liveSculptState.xVal / 127) * 100;
+  const yPct = (1 - liveSculptState.yVal / 127) * 100;
+  if (dot) {
+    dot.style.left = `${xPct.toFixed(1)}%`;
+    dot.style.top = `${yPct.toFixed(1)}%`;
+  }
+  if (readout) {
+    readout.textContent = `X (${p.xName} CC#${p.xCc}): ${liveSculptState.xVal} • Y (${p.yName} CC#${p.yCc}): ${liveSculptState.yVal}`;
+  }
+}
+
+function initMidiClockOutUI() {
+  const toggleBtn = document.getElementById("btnClockOutToggle");
+  const led = document.getElementById("clockOutBeatLed");
+  const targetSel = document.getElementById("clockOutTargetSel");
+  const transportChk = document.getElementById("clockOutTransportChk");
+
+  const syncBtnUi = () => {
+    if (!toggleBtn) return;
+    toggleBtn.classList.toggle("active", midiClockState.enabled);
+    toggleBtn.textContent = midiClockState.enabled ? `⏱ Clock Out: ON (${midiClockState.bpm})` : "⏱ Clock Out";
+  };
+
+  if (toggleBtn) {
+    toggleBtn.onclick = () => {
+      if (midiClockState.enabled) {
+        stopMidiClockOut();
+        showToast("⏹ ปิดส่งสัญญาณ MIDI Clock Out (0xF8) แล้ว");
+      } else {
+        const bpm = S.activeBpm >= 40 ? S.activeBpm : 120;
+        startMidiClockOut(bpm);
+        showToast(`⏱ เริ่มส่ง MIDI Clock Out (0xF8 • 24 PPQN @ ${bpm} BPM)`);
+      }
+      syncBtnUi();
+    };
+  }
+  if (targetSel) {
+    targetSel.onchange = (e) => {
+      midiClockState.targetMode = e.target.value === "all" ? "all" : "selected";
+    };
+  }
+  if (transportChk) {
+    transportChk.onchange = (e) => {
+      midiClockState.sendTransport = !!e.target.checked;
+    };
+  }
+
+  bus.addEventListener("clock:state", syncBtnUi);
+  bus.addEventListener("clock:beat", () => {
+    if (!led) return;
+    led.classList.add("beat-on");
+    setTimeout(() => led.classList.remove("beat-on"), 95);
+  });
+  syncBtnUi();
+}
+
+function initLiveSoundSculptor() {
+  initMidiClockOutUI();
+
+  const toggleDrawerBtn = document.getElementById("btnToggleLiveSculpt");
+  const drawer = document.getElementById("liveSculptDrawer");
+  if (toggleDrawerBtn && drawer) {
+    toggleDrawerBtn.onclick = () => {
+      const willOpen = drawer.classList.contains("hidden");
+      drawer.classList.toggle("hidden", !willOpen);
+      toggleDrawerBtn.classList.toggle("active", willOpen);
+      updateSculptXyVisual();
+    };
+  }
+
+  // Preset pills
+  document.querySelectorAll(".sculpt-preset-pill").forEach((btn) => {
+    btn.onclick = () => {
+      const k = btn.dataset.xypreset;
+      if (!SCULPT_XY_PRESETS[k]) return;
+      liveSculptState.presetKey = k;
+      const p = SCULPT_XY_PRESETS[k];
+      liveSculptState.xVal = liveSculptState.ccMemory[p.xCc] ?? p.xDef;
+      liveSculptState.yVal = liveSculptState.ccMemory[p.yCc] ?? p.yDef;
+      document.querySelectorAll(".sculpt-preset-pill").forEach((b) => b.classList.toggle("active", b.dataset.xypreset === k));
+      updateSculptXyVisual();
+    };
+  });
+
+  // Hold vs Spring-Back toggle
+  const springBtn = document.getElementById("btnSculptSpringMode");
+  if (springBtn) {
+    springBtn.onclick = () => {
+      liveSculptState.springBack = !liveSculptState.springBack;
+      springBtn.classList.toggle("active", liveSculptState.springBack);
+      springBtn.textContent = liveSculptState.springBack ? "🧲 Mode: Spring-Back" : "📌 Mode: Hold";
+    };
+  }
+
+  // X-Y Touch Surface with setPointerCapture + rAF BLE MIDI throttling + double-tap reset
+  const surface = document.getElementById("sculptXySurface");
+  let xyDragging = false;
+  let xyRafId = 0;
+  let springRafId = 0;
+  let lastSentX = -1;
+  let lastSentY = -1;
+  let lastTapTs = 0;
+  let preTouchX = 64;
+  let preTouchY = 64;
+
+  const flushXyCc = () => {
+    xyRafId = 0;
+    const p = SCULPT_XY_PRESETS[liveSculptState.presetKey] || SCULPT_XY_PRESETS.tone_space;
+    if (liveSculptState.xVal !== lastSentX) {
+      lastSentX = liveSculptState.xVal;
+      sendSculptCc(p.xCc, liveSculptState.xVal);
+    }
+    if (liveSculptState.yVal !== lastSentY) {
+      lastSentY = liveSculptState.yVal;
+      sendSculptCc(p.yCc, liveSculptState.yVal);
+    }
+    updateSculptXyVisual();
+  };
+
+  const scheduleXyFlush = () => {
+    if (!xyRafId && typeof requestAnimationFrame === "function") {
+      xyRafId = requestAnimationFrame(flushXyCc);
+    }
+  };
+
+  const updateFromPointer = (ev) => {
+    if (!surface) return;
+    const rect = surface.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+    liveSculptState.xVal = Math.round(nx * 127);
+    liveSculptState.yVal = Math.round((1 - ny) * 127);
+    scheduleXyFlush();
+  };
+
+  const startSpringBack = (targetX, targetY) => {
+    if (springRafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(springRafId);
+    const step = () => {
+      const dx = targetX - liveSculptState.xVal;
+      const dy = targetY - liveSculptState.yVal;
+      if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
+        liveSculptState.xVal = targetX;
+        liveSculptState.yVal = targetY;
+        flushXyCc();
+        springRafId = 0;
+        return;
+      }
+      liveSculptState.xVal = Math.round(liveSculptState.xVal + dx * 0.28);
+      liveSculptState.yVal = Math.round(liveSculptState.yVal + dy * 0.28);
+      flushXyCc();
+      springRafId = requestAnimationFrame(step);
+    };
+    springRafId = requestAnimationFrame(step);
+  };
+
+  if (surface) {
+    surface.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      if (springRafId && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(springRafId);
+        springRafId = 0;
+      }
+      const now = performance.now();
+      if (now - lastTapTs < 280) {
+        // Double-tap -> instant reset to center (64, 64)
+        liveSculptState.xVal = 64;
+        liveSculptState.yVal = 64;
+        flushXyCc();
+        lastTapTs = 0;
+        return;
+      }
+      lastTapTs = now;
+      preTouchX = 64;
+      preTouchY = SCULPT_XY_PRESETS[liveSculptState.presetKey]?.yDef ?? 64;
+      xyDragging = true;
+      try { surface.setPointerCapture(ev.pointerId); } catch (_) {}
+      updateFromPointer(ev);
+    });
+    surface.addEventListener("pointermove", (ev) => {
+      if (!xyDragging) return;
+      ev.preventDefault();
+      updateFromPointer(ev);
+    });
+    const endDrag = (ev) => {
+      if (!xyDragging) return;
+      xyDragging = false;
+      try { surface.releasePointerCapture(ev.pointerId); } catch (_) {}
+      if (liveSculptState.springBack) {
+        startSpringBack(preTouchX, preTouchY);
+      }
+    };
+    surface.addEventListener("pointerup", endDrag);
+    surface.addEventListener("pointercancel", endDrag);
+  }
+
+  // Stage Fix 1-Tap Macro Buttons
+  document.querySelectorAll(".stage-fix-btn").forEach((btn) => {
+    btn.onclick = () => applyStageFixMacro(btn.dataset.sfix);
+  });
+
+  // Momentary Live FX Strip (Press-and-Hold)
+  const bindMomentary = (id, onPress, onRelease) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    let held = false;
+    const down = (ev) => {
+      ev.preventDefault();
+      if (held) return;
+      held = true;
+      el.classList.add("held");
+      try { if (ev.pointerId !== undefined) el.setPointerCapture(ev.pointerId); } catch (_) {}
+      onPress();
+    };
+    const up = (ev) => {
+      if (!held) return;
+      held = false;
+      el.classList.remove("held");
+      try { if (ev && ev.pointerId !== undefined) el.releasePointerCapture(ev.pointerId); } catch (_) {}
+      onRelease();
+    };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("lostpointercapture", up);
+  };
+
+  bindMomentary(
+    "btnMomRevThrow",
+    () => {
+      liveSculptState.preThrowRev = liveSculptState.ccMemory[91] ?? 40;
+      sendSculptCc(91, 115);
+    },
+    () => {
+      sendSculptCc(91, liveSculptState.preThrowRev);
+    }
+  );
+  bindMomentary(
+    "btnMomPorta",
+    () => sendSculptCc(65, 127),
+    () => sendSculptCc(65, 0)
+  );
+  bindMomentary(
+    "btnMomLegato",
+    () => sendSculptCc(68, 127),
+    () => sendSculptCc(68, 0)
+  );
+
+  // Latching Solo Boost
+  const boostBtn = document.getElementById("btnMomSoloBoost");
+  if (boostBtn) {
+    boostBtn.onclick = () => {
+      liveSculptState.soloBoostOn = !liveSculptState.soloBoostOn;
+      if (liveSculptState.soloBoostOn) {
+        liveSculptState.preBoostExpr = liveSculptState.ccMemory[11] ?? 100;
+        sendSculptCc(11, 127);
+        showToast("🔥 Solo Boost: ON (CC#11 = 127)");
+      } else {
+        sendSculptCc(11, liveSculptState.preBoostExpr);
+        showToast(`Solo Boost: OFF (คืนค่า CC#11 = ${liveSculptState.preBoostExpr})`);
+      }
+      boostBtn.classList.toggle("solo-boost-on", liveSculptState.soloBoostOn);
+      boostBtn.textContent = liveSculptState.soloBoostOn ? "🔥 Solo Boost: ON" : "🔥 Solo Boost";
+    };
+  }
+
+  updateSculptXyVisual();
+}
+
+export { BITE_MODE_LABELS, BREATH_CURVE_LABELS, CHORD_VOICINGS, SCULPT_XY_PRESETS, STAGE_FIX_MACROS, SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyStageFixMacro, applyTranspose, bindEvents, breathBiteState, detectS1S2FromCc, editorSnapA, formatTransposeBadge, getSongSections, hudState, initChordVoicing, initEditorExtras, initFavQuickDock, initLiveSoundSculptor, initMidiClockOutUI, initMiniHud, initPreGigSelfTest, initProWorkstationFeatures, initStageThemeAndLock, initTransposeControls, liveSculptState, midiNumToName, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, populateSceneDropdown, renderBreathCurveSvg, renderMasterFxUI, renderMiniHud, renderSetlist, renderSuperNaturalPanel, renderTransposeUI, requestBreathBiteFromAe20, resolveSceneRef, runPreGigSelfTest, sendSculptCc, snapshotEditorA, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, updateBreathLiveDot, updateLiveBendDisplay, updateLiveNoteDisplay, updatePerformSpectrum };
