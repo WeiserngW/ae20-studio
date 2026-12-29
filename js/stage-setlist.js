@@ -2,7 +2,7 @@
 import { S, bus } from "./state.js";
 import { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, SCENES_U05, clampSceneIdx, clone, getActiveSetlist, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast } from "./state.js";
 import { FACTORY_PRESETS, calcUserSceneMidi, clampMidi7, extraPerfBtns, findFactoryTone, getPresetByCatAndNo, getUserSceneName, pushFullEditorToAe20, readFullSceneFromAe20, renderAe20FingeringNote, renderAllScenes, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderExtraPerfButtons, renderFavorites, renderLibrary, renderMixerConsole, renderPerformMixerDock, saveFavoritesState, scheduleAutoEditorSync, syncU05MidiMode, triggerExtraPerfButton } from "./library-editor.js";
-import { captureLiveAe20ToFavorite, enableAe20LiveSync, getMidiDiagnosticState, initMIDI, pingAe20SysEx, renderMidiSettings, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, sysexEnabled, updateOut } from "./midi-sysex.js";
+import { captureLiveAe20ToFavorite, enableAe20LiveSync, getMidiDiagnosticState, initMIDI, pingAe20SysEx, renderMidiSettings, resetBiteDriftAlert, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, sysexEnabled, updateOut } from "./midi-sysex.js";
 // ============================================================================
 // Rendering: Multiple Setlists & Stage Hero
 // ============================================================================
@@ -1231,6 +1231,10 @@ function applyChordVoicing(chordId) {
 
   renderEditorPartsUI();
   renderChordVoicingUI();
+  if (def.id !== "solo") {
+    const concertPc = (((S.liveMidiNote || 60) + (S.currentTranspose || 0)) % 12 + 12) % 12;
+    bus.dispatchEvent(new CustomEvent("chord:root-change", { detail: { pitchClass: concertPc, chordId: def.id, source: "chord-voicing" } }));
+  }
   showToast(
     def.id === "solo"
       ? "Chord Voicing: Solo (ปิดประสาน)"
@@ -2751,7 +2755,51 @@ async function runPreGigSelfTest() {
   }
 }
 
+function initStageWatchdogsUI() {
+  const renderBatPill = (el, battery, tier) => {
+    if (!el) return;
+    if (battery === null || battery === undefined) {
+      el.classList.add("hidden");
+      return;
+    }
+    el.classList.remove("hidden", "bat-normal", "bat-low", "bat-critical");
+    el.classList.add(`bat-${tier}`);
+    const label = tier === "critical" ? `🪫 ${battery}/4 ต่ำ!` : `🔋 ${battery}/4`;
+    el.textContent = label;
+  };
+
+  bus.addEventListener("ae20:battery", (ev) => {
+    const { battery, tier } = ev.detail || {};
+    renderBatPill(document.getElementById("ae20BatteryPill"), battery, tier || "normal");
+    renderBatPill(document.getElementById("perfHeroBatteryPill"), battery, tier || "normal");
+  });
+
+  const driftBadges = () => [
+    document.getElementById("biteDriftBadge"),
+    document.getElementById("stageBiteDriftBadge")
+  ].filter(Boolean);
+
+  bus.addEventListener("ae20:bite-drift", (ev) => {
+    const active = !!ev.detail?.active;
+    const pct = Math.round(Math.abs(ev.detail?.norm || 0) * 100);
+    driftBadges().forEach((el) => {
+      el.classList.toggle("hidden", !active);
+      if (active) {
+        el.textContent = `⚠️ Bite Drift (${pct}%) • แตะเพื่อรีเซ็ต`;
+      }
+    });
+  });
+
+  driftBadges().forEach((el) => {
+    el.onclick = () => {
+      resetBiteDriftAlert(20000);
+      showToast("✅ ซ่อนเตือน Bite Drift แล้ว (แนะนำปล่อยปากแล้วตั้ง Bite Center บน AE-20 หากเสียงเพี้ยน)");
+    };
+  });
+}
+
 function initPreGigSelfTest() {
+  initStageWatchdogsUI();
   const modal = document.getElementById("preGigSelfTestModal");
   const openBtns = [
     document.getElementById("btnPreGigSelfTest"),

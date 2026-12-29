@@ -51,6 +51,8 @@
       <span id="midiDot" class="dot"></span>
       <span id="midiText">เชื่อมต่อ AE-20</span>
     </button>
+    <span id="ae20BatteryPill" class="battery-watchdog-pill hidden" title="ระดับแบตเตอรี่ AA Ni-MH ของ AE-20 (อัปเดตอัตโนมัติทุก 2 นาที)">🔋 --</span>
+    <button type="button" id="biteDriftBadge" class="bite-drift-pill hidden" title="ตรวจพบ Bite Sensor ค้างจากศูนย์ขณะไม่ได้เป่า • ปล่อยปากแล้วตั้ง Bite Center บน AE-20 (แตะเพื่อซ่อน)">⚠️ Bite Drift</button>
     <button id="btnPerformMode" class="perform-launch-btn" title="เข้าสู่โหมดเล่นสดเต็มจอ (ไม่มีแถบด้านบน + มี Live Mixer วิ่งด้านล่าง)">🎤 Perform</button>
     <button id="btnPanic" class="danger" title="หยุดเสียงค้างทั้งหมด (All Notes Off)">Panic</button>
     <button id="btnStageLock" title="เปิด/ปิดโหมดแก้ไข (ปิดไว้ = หน้าโล่งสำหรับเล่นสด)">✎ แก้ไข</button>
@@ -336,6 +338,7 @@
         <div id="performSpectrum" class="perf-spectrum" aria-hidden="true"></div>
 
         <div class="perf-hero-right">
+          <span id="perfHeroBatteryPill" class="battery-watchdog-pill hidden" title="ระดับแบตเตอรี่ AE-20">🔋 --</span>
           <span id="perfHeroClock" class="perf-hero-clock">--:--</span>
           <button type="button" id="btnPerformHeroTheme" class="perf-hero-btn theme-btn" aria-label="สลับโหมดมืด / สว่าง" title="สลับโหมดมืด / สว่าง">🌙</button>
           <button type="button" id="btnPerformHeroPanic" class="perf-hero-btn danger" title="หยุดเสียงค้าง (Panic)">Panic</button>
@@ -454,6 +457,7 @@
             <div class="pro-bend-center"></div>
             <div id="liveBendFill" class="pro-bend-fill"></div>
           </div>
+          <button type="button" id="stageBiteDriftBadge" class="bite-drift-pill hidden" title="Bite Sensor ค้างจากศูนย์ขณะไม่ได้เป่า • แตะเพื่อซ่อน/รีเซ็ต">⚠️ Bite Drift</button>
         </div>
 
         <!-- #1 Super Knob / Morph Slider -->
@@ -572,8 +576,16 @@
           <div class="apad-sliders">
             <label class="apad-sl-lbl">Vol <input type="range" id="apadVolSlider" min="0" max="100" value="70" /></label>
             <label class="apad-sl-lbl">Warmth <input type="range" id="apadToneSlider" min="180" max="2200" value="900" /></label>
+            <button type="button" id="btnApadBreathSwell" class="sampler-mini-btn" title="ให้เสียง Pad ดังและเปิดฟิลเตอร์ตามแรงลมเป่า CC#2 อย่างนุ่มนวล">🌬️ Breath Swell</button>
+            <button type="button" id="btnApadSyncRoot" class="sampler-mini-btn" title="เปลี่ยนคีย์ Pad ตามคอร์ดใน Live Chord Voicing / Smart Harmonizer อัตโนมัติ">🔗 Sync Chord</button>
             <button type="button" id="btnApadStop" class="apad-stop-btn" title="เฟดเสียง Pad ลงนุ่มๆ">⏹ Fade Out</button>
           </div>
+        </div>
+        <div class="apad-breath-row">
+          <div class="apad-breath-meter" title="ระดับ Envelope ลมเป่าที่ขับเสียง Pad"><div id="apadBreathMeterFill" class="apad-breath-meter-fill"></div></div>
+          <label class="apad-sl-lbl">Depth <strong id="apadDepthVal">75%</strong> <input type="range" id="apadDepthSlider" min="0" max="100" value="75" /></label>
+          <label class="apad-sl-lbl">Floor <strong id="apadFloorVal">22%</strong> <input type="range" id="apadFloorSlider" min="0" max="80" value="22" /></label>
+          <label class="apad-sl-lbl">Release <strong id="apadReleaseVal">900ms</strong> <input type="range" id="apadReleaseSlider" min="150" max="2500" step="50" value="900" /></label>
         </div>
         <div class="apad-keys-grid" id="apadKeysGrid"></div>
       </div>

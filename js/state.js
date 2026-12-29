@@ -7,7 +7,8 @@ export const S = {
   bpmTimer: null, activeBpm: 0, tapTimes: [], scanAbortFlag: false,
   favoritesState: null, favEditMode: false, editorState: null, extraBtnsEditMode: false,
   currentTranspose: 0, chordVoicingDir: 'down',
-  liveBreathLevel: 0, liveNoteActive: false, liveMidiNote: 60, livePitchBendNorm: 0
+  liveBreathLevel: 0, breathNormEma: 0, liveNoteActive: false, liveMidiNote: 60, livePitchBendNorm: 0,
+  biteDriftDetected: false, biteDriftDeadzoneNorm: 0.075
 };
 if (typeof window !== 'undefined') { window.__AE20_STATE = S; window.__AE20_BUS = bus; }
 

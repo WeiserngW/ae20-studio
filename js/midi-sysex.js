@@ -193,6 +193,77 @@ let midiUiDirtyLog = false;
 let midiUiDirtyNote = false;
 let midiUiDirtyBend = false;
 
+// Phase 2 Telemetry: Breath EMA, Battery Watchdog (2-min poll), Bite Sensor Drift Watchdog
+let batteryPollTimer = null;
+let lastWarnedBatteryTier = "normal"; // "normal" | "low" | "critical"
+let idleBreathSinceTs = Date.now();
+let biteDriftConsecutiveSamples = 0;
+let biteDriftDismissedUntilTs = 0;
+
+function updateBreathTelemetry(rawCc7) {
+  const clamped = Math.max(0, Math.min(127, rawCc7 | 0));
+  S.liveBreathLevel = clamped;
+  S.liveNoteActive = clamped > 2;
+  const norm = clamped / 127;
+  const alpha = norm > S.breathNormEma ? 0.34 : 0.18;
+  S.breathNormEma = S.breathNormEma + alpha * (norm - S.breathNormEma);
+  if (S.breathNormEma < 0.002 && clamped === 0) S.breathNormEma = 0;
+
+  if (clamped === 0) {
+    if (idleBreathSinceTs === 0) idleBreathSinceTs = Date.now();
+  } else {
+    idleBreathSinceTs = 0;
+    biteDriftConsecutiveSamples = 0;
+  }
+
+  bus.dispatchEvent(new CustomEvent("ae20:breath", {
+    detail: { raw: clamped, norm, ema: S.breathNormEma }
+  }));
+}
+
+function evaluateBiteSensorDrift(normBend, raw14) {
+  const now = Date.now();
+  if (now < biteDriftDismissedUntilTs) return;
+  const isIdle = S.liveBreathLevel === 0 && !S.liveNoteActive && idleBreathSinceTs > 0 && (now - idleBreathSinceTs) >= 1500;
+  if (!isIdle) {
+    biteDriftConsecutiveSamples = 0;
+    return;
+  }
+  const deadzone = S.biteDriftDeadzoneNorm || 0.075;
+  if (Math.abs(normBend) > deadzone) {
+    biteDriftConsecutiveSamples++;
+    if (biteDriftConsecutiveSamples >= 3 && !S.biteDriftDetected) {
+      S.biteDriftDetected = true;
+      bus.dispatchEvent(new CustomEvent("ae20:bite-drift", {
+        detail: { active: true, norm: normBend, raw14 }
+      }));
+    }
+  } else {
+    biteDriftConsecutiveSamples = 0;
+  }
+}
+
+function resetBiteDriftAlert(snoozeMs = 15000) {
+  S.biteDriftDetected = false;
+  biteDriftConsecutiveSamples = 0;
+  biteDriftDismissedUntilTs = snoozeMs > 0 ? (Date.now() + snoozeMs) : 0;
+  S.livePitchBendNorm = 0;
+  midiUiDirtyBend = true;
+  scheduleMidiUiFlush();
+  bus.dispatchEvent(new CustomEvent("ae20:bite-drift", {
+    detail: { active: false, norm: 0, raw14: 8192 }
+  }));
+}
+
+function startAe20BatteryWatchdog() {
+  if (batteryPollTimer) clearInterval(batteryPollTimer);
+  batteryPollTimer = setInterval(() => {
+    if (S.selectedOut && sysexEnabled) {
+      requestAe20Setup();
+    }
+  }, 120000); // Poll [00 10 00 00] every 2 minutes while connected
+}
+
 function flushMidiUiFrame() {
   midiUiRafId = 0;
   if (midiUiDirtyNote) {
@@ -254,36 +325,37 @@ function handleMidiInputMessage(port, event) {
   // State-only updates here; UI renders coalesce via requestAnimationFrame (60fps, zero DOM writes in onmidimessage)
   const cmdRaw = status & 0xF0;
   if (cmdRaw === 0xB0 && (d1 === 2 || d1 === 11)) {
-    S.liveBreathLevel = d2;
-    S.liveNoteActive = d2 > 2;
+    updateBreathTelemetry(d2);
   } else if (cmdRaw === 0xD0) {
     // Channel Pressure / Aftertouch (some AE-20 scenes send breath via Aftertouch)
-    S.liveBreathLevel = d1;
-    S.liveNoteActive = d1 > 2;
+    updateBreathTelemetry(d1);
   } else if (cmdRaw === 0x90) {
     if (d2 > 0) {
       S.liveNoteActive = true;
       S.liveMidiNote = d1;
-      if (S.liveBreathLevel < d2) S.liveBreathLevel = d2;
+      idleBreathSinceTs = 0;
+      if (S.liveBreathLevel < d2) updateBreathTelemetry(d2);
       if (typeof onSmartHarmonizerNote === "function") onSmartHarmonizerNote(d1);
       if (typeof onEwiRotatorNote === "function") onEwiRotatorNote(d1, d2);
+      bus.dispatchEvent(new CustomEvent("ae20:note-on", { detail: { note: d1, velocity: d2 } }));
       midiUiDirtyNote = true;
       scheduleMidiUiFlush();
     } else {
       S.liveNoteActive = false;
-      S.liveBreathLevel = 0;
+      updateBreathTelemetry(0);
       midiUiDirtyNote = true;
       scheduleMidiUiFlush();
     }
   } else if (cmdRaw === 0x80) {
     S.liveNoteActive = false;
-    S.liveBreathLevel = 0;
+    updateBreathTelemetry(0);
     midiUiDirtyNote = true;
     scheduleMidiUiFlush();
   } else if (cmdRaw === 0xE0) {
     // Live Pitch Bend / Bite sensor (-1.0 .. +1.0)
     const raw14 = ((d2 & 0x7F) << 7) | (d1 & 0x7F);
     S.livePitchBendNorm = (raw14 - 8192) / 8192;
+    evaluateBiteSensorDrift(S.livePitchBendNorm, raw14);
     midiUiDirtyBend = true;
     scheduleMidiUiFlush();
   }
@@ -591,6 +663,7 @@ function enableAe20LiveSync() {
   setTimeout(() => requestAe20SceneName(), 110);
   setTimeout(() => sendAe20RQ1([0x00, 0x00, 0x00, 0x77], [0x00, 0x00, 0x00, 0x01]), 170);
   setTimeout(() => requestAe20MasterFxLevels(), 230);
+  startAe20BatteryWatchdog();
 }
 
 function formatAe20LiveSlot(msb, lsb, pc) {
@@ -623,6 +696,20 @@ function updateLiveAe20Bar() {
   if (liveAe20State.battery !== null && batEl) {
     batEl.textContent = `🔋 ${liveAe20State.battery}/4`;
     batEl.classList.remove("hidden");
+  }
+  if (liveAe20State.battery !== null && liveAe20State.battery !== undefined) {
+    const b = liveAe20State.battery;
+    const tier = b <= 0 ? "critical" : b <= 2 ? "low" : "normal";
+    if (tier === "critical" && lastWarnedBatteryTier !== "critical") {
+      lastWarnedBatteryTier = "critical";
+      showToast("🔴 แบตเตอรี่ AE-20 ต่ำวิกฤต! เตรียมเปลี่ยนถ่าน AA Ni-MH หรือต่อไฟ USB");
+    } else if (tier === "low" && lastWarnedBatteryTier === "normal") {
+      lastWarnedBatteryTier = "low";
+      showToast(`🟡 แบตเตอรี่ AE-20 เริ่มต่ำ (${b}/4 ขีด)`);
+    } else if (tier === "normal") {
+      lastWarnedBatteryTier = "normal";
+    }
+    bus.dispatchEvent(new CustomEvent("ae20:battery", { detail: { battery: b, tier } }));
   }
   if (typeof renderMiniHud === "function") {
     if (liveAe20State.name) hudState.name = liveAe20State.name;
@@ -978,4 +1065,35 @@ function sendAllSoundOffCC120() {
   sendPanic();
 }
 
-export { captureLiveAe20ToFavorite, enableAe20LiveSync, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, initMIDI, liveAe20State, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, sleepMs, sysexEnabled, updateOut };
+// Console / Automated Test Simulation Helpers for Phase 2 Telemetry
+if (typeof window !== "undefined") {
+  window.__AE20_TEST = {
+    mockBreath(ccVal = 0) {
+      updateBreathTelemetry(ccVal);
+      return { raw: S.liveBreathLevel, ema: S.breathNormEma };
+    },
+    mockPitchBend(raw14 = 8192, forceIdle = false) {
+      if (forceIdle) {
+        S.liveBreathLevel = 0;
+        S.liveNoteActive = false;
+        idleBreathSinceTs = Date.now() - 2000;
+        biteDriftDismissedUntilTs = 0;
+      }
+      S.livePitchBendNorm = (raw14 - 8192) / 8192;
+      evaluateBiteSensorDrift(S.livePitchBendNorm, raw14);
+      midiUiDirtyBend = true;
+      scheduleMidiUiFlush();
+      return { norm: S.livePitchBendNorm, drift: S.biteDriftDetected };
+    },
+    mockBattery(level = 4) {
+      const payload = [0x55, 0x00, 0x00, 0x00, 0x00, 0x00, Math.max(0, Math.min(4, level | 0)), 0x01];
+      const addr = [0x00, 0x10, 0x00, 0x00];
+      const sum = rolandChecksum([...addr, ...payload]);
+      handleAe20SysEx(new Uint8Array([0xF0, 0x41, ae20DevId, 0x00, 0x00, 0x00, 0x7D, 0x12, ...addr, ...payload, sum, 0xF7]));
+      return { battery: liveAe20State.battery };
+    },
+    resetBiteDrift: () => resetBiteDriftAlert(0)
+  };
+}
+
+export { captureLiveAe20ToFavorite, enableAe20LiveSync, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, initMIDI, liveAe20State, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, sleepMs, startAe20BatteryWatchdog, sysexEnabled, updateBreathTelemetry, updateOut };

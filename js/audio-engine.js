@@ -3,7 +3,7 @@ import { S, bus } from "./state.js";
 import { showToast } from "./state.js";
 import { fitFavoriteGridToViewport, renderMixerConsole } from "./library-editor.js";
 import { sendAe20DT1, sendControlChange, sysexEnabled } from "./midi-sysex.js";
-import { midiNumToName } from "./stage-setlist.js";
+import { activeChordId, midiNumToName } from "./stage-setlist.js";
 // ============================================================================
 // 🎹 12-KEY WARM AMBIENT PAD SYNTH (Web Audio API — Zero AE-20 Parts Used!)
 // ============================================================================
@@ -15,9 +15,22 @@ const APAD_KEYS = [
 ];
 let apadCtx = null;
 let apadMasterGain = null;
+let apadSwellGain = null;
 let apadFilter = null;
 let apadActiveVoice = null;
 let apadActiveKey = null;
+
+// Phase 2: Breath-Driven Pad Swell (CC#2) + Sync Pad Root with Live Chord Voicing
+const apadSwellState = {
+  enabled: false,
+  depth: 0.75,      // 0.0 .. 1.0
+  floor: 0.22,      // 0.0 .. 0.80
+  releaseMs: 900,   // 150 .. 2500 ms
+  syncRoot: false,
+  env: 0,
+  rafId: 0,
+  lastTs: 0
+};
 
 async function ensureApadAudio() {
   try {
@@ -50,11 +63,15 @@ async function ensureApadAudio() {
     lfoGain.connect(apadFilter.frequency);
     lfo.start();
 
+    apadSwellGain = apadCtx.createGain();
+    apadSwellGain.gain.value = apadSwellState.enabled ? apadSwellState.floor : 1.0;
+
     apadMasterGain = apadCtx.createGain();
     const vol = (parseFloat(document.getElementById("apadVolSlider")?.value || "70") / 100) * 0.85;
     apadMasterGain.gain.value = vol;
 
-    apadFilter.connect(apadMasterGain);
+    apadFilter.connect(apadSwellGain);
+    apadSwellGain.connect(apadMasterGain);
     apadMasterGain.connect(comp);
   }
   if (apadCtx.state === "suspended") {
@@ -97,11 +114,12 @@ function updateApadUI() {
   });
 }
 
-async function triggerApadKey(keyObj) {
-  if (apadActiveKey === keyObj.name) {
+async function triggerApadKey(keyObj, opts = {}) {
+  if (!opts.crossfadeOnly && apadActiveKey === keyObj.name) {
     stopApad();
     return;
   }
+  if (opts.crossfadeOnly && apadActiveKey === keyObj.name) return;
   await ensureApadAudio();
   if (apadActiveVoice) fadeOutApadVoice(apadActiveVoice, 1.8);
 
@@ -135,7 +153,49 @@ async function triggerApadKey(keyObj) {
   apadActiveVoice = { oscs, gain: voiceGain };
   apadActiveKey = keyObj.name;
   updateApadUI();
-  showToast(`🎹 Ambient Pad → Key ${keyObj.name} (Crossfade 2s)`);
+  startApadSwellLoop();
+  if (!opts.silent) showToast(`🎹 Ambient Pad → Key ${keyObj.name} (Crossfade 2s)`);
+}
+
+function startApadSwellLoop() {
+  if (apadSwellState.rafId || typeof requestAnimationFrame !== "function") return;
+  apadSwellState.lastTs = performance.now();
+  const tick = (nowTs) => {
+    if (!apadActiveKey || !apadCtx) {
+      apadSwellState.rafId = 0;
+      return;
+    }
+    const dt = Math.min(0.1, Math.max(0.001, (nowTs - apadSwellState.lastTs) / 1000));
+    apadSwellState.lastTs = nowTs;
+
+    const baseCutoff = parseFloat(document.getElementById("apadToneSlider")?.value || "900");
+    const audioNow = apadCtx.currentTime;
+
+    if (apadSwellState.enabled) {
+      const target = S.liveNoteActive ? Math.max(S.breathNormEma || 0, (S.liveBreathLevel || 0) / 127) : 0;
+      const tau = target > apadSwellState.env ? 0.045 : Math.max(0.15, apadSwellState.releaseMs / 1000);
+      const k = 1 - Math.exp(-dt / tau);
+      apadSwellState.env += (target - apadSwellState.env) * k;
+      if (apadSwellState.env < 0.001 && target === 0) apadSwellState.env = 0;
+
+      const depth = apadSwellState.depth;
+      const floor = apadSwellState.floor;
+      // At depth=0 -> 1.0; at depth=1 -> sweeps smoothly from floor..1.0
+      const shapedGain = (1 - depth) * 1.0 + depth * (floor + (1 - floor) * apadSwellState.env);
+      const shapedCutoff = Math.min(6500, baseCutoff + apadSwellState.env * depth * 1750);
+
+      if (apadSwellGain) apadSwellGain.gain.setTargetAtTime(shapedGain, audioNow, 0.025);
+      if (apadFilter) apadFilter.frequency.setTargetAtTime(shapedCutoff, audioNow, 0.035);
+
+      const meterEl = document.getElementById("apadBreathMeterFill");
+      if (meterEl) meterEl.style.width = `${Math.round(apadSwellState.env * 100)}%`;
+    } else {
+      if (apadSwellGain) apadSwellGain.gain.setTargetAtTime(1.0, audioNow, 0.05);
+    }
+
+    apadSwellState.rafId = requestAnimationFrame(tick);
+  };
+  apadSwellState.rafId = requestAnimationFrame(tick);
 }
 
 function stopApad() {
@@ -182,11 +242,94 @@ function initAmbientPadSynth() {
   const toneSl = document.getElementById("apadToneSlider");
   if (toneSl) {
     toneSl.oninput = (e) => {
-      if (apadFilter && apadCtx) {
+      if (apadFilter && apadCtx && !apadSwellState.enabled) {
         apadFilter.frequency.setTargetAtTime(parseFloat(e.target.value), apadCtx.currentTime, 0.08);
       }
     };
   }
+
+  // Phase 2: Breath Swell & Sync Root controls
+  const swellBtn = document.getElementById("btnApadBreathSwell");
+  const depthSl = document.getElementById("apadDepthSlider");
+  const floorSl = document.getElementById("apadFloorSlider");
+  const relSl = document.getElementById("apadReleaseSlider");
+  const syncBtn = document.getElementById("btnApadSyncRoot");
+
+  if (swellBtn) {
+    swellBtn.onclick = () => {
+      apadSwellState.enabled = !apadSwellState.enabled;
+      swellBtn.classList.toggle("active", apadSwellState.enabled);
+      swellBtn.textContent = apadSwellState.enabled ? "🌬️ Breath Swell: ON" : "🌬️ Breath Swell";
+      if (!apadSwellState.enabled) {
+        const meterEl = document.getElementById("apadBreathMeterFill");
+        if (meterEl) meterEl.style.width = "0%";
+        if (apadFilter && apadCtx) {
+          apadFilter.frequency.setTargetAtTime(parseFloat(document.getElementById("apadToneSlider")?.value || "900"), apadCtx.currentTime, 0.08);
+        }
+      } else {
+        startApadSwellLoop();
+      }
+      showToast(apadSwellState.enabled ? "🌬️ เปิด Breath-Reactive Ambient Pad Swell (CC#2)" : "ปิด Breath Swell (Pad ดังคงที่)");
+    };
+  }
+  if (depthSl) {
+    depthSl.oninput = (e) => {
+      apadSwellState.depth = Math.max(0, Math.min(1, parseFloat(e.target.value) / 100));
+      const vEl = document.getElementById("apadDepthVal");
+      if (vEl) vEl.textContent = `${Math.round(apadSwellState.depth * 100)}%`;
+    };
+  }
+  if (floorSl) {
+    floorSl.oninput = (e) => {
+      apadSwellState.floor = Math.max(0, Math.min(0.85, parseFloat(e.target.value) / 100));
+      const vEl = document.getElementById("apadFloorVal");
+      if (vEl) vEl.textContent = `${Math.round(apadSwellState.floor * 100)}%`;
+    };
+  }
+  if (relSl) {
+    relSl.oninput = (e) => {
+      apadSwellState.releaseMs = Math.max(150, Math.min(2500, parseInt(e.target.value, 10) || 900));
+      const vEl = document.getElementById("apadReleaseVal");
+      if (vEl) vEl.textContent = `${apadSwellState.releaseMs}ms`;
+    };
+  }
+  if (syncBtn) {
+    syncBtn.onclick = () => {
+      apadSwellState.syncRoot = !apadSwellState.syncRoot;
+      syncBtn.classList.toggle("active", apadSwellState.syncRoot);
+      syncBtn.textContent = apadSwellState.syncRoot ? "🔗 Sync Chord: ON" : "🔗 Sync Chord";
+      showToast(apadSwellState.syncRoot ? "🔗 ซิงก์คีย์ Pad ตามคอร์ด (Live Chord Voicing / Harmonizer) อัตโนมัติ" : "ปิดซิงก์คีย์ Pad อัตโนมัติ");
+    };
+  }
+
+  let rootSyncTimer = null;
+  const syncPadToPitchClass = (pitchClass) => {
+    if (!apadSwellState.syncRoot || !apadActiveKey) return;
+    const pc = ((pitchClass % 12) + 12) % 12;
+    const keyObj = APAD_KEYS[pc];
+    if (keyObj && keyObj.name !== apadActiveKey) {
+      triggerApadKey(keyObj, { crossfadeOnly: true, silent: true });
+    }
+  };
+
+  bus.addEventListener("chord:root-change", (ev) => {
+    const pc = ev.detail?.pitchClass;
+    if (typeof pc === "number") syncPadToPitchClass(pc);
+  });
+
+  bus.addEventListener("ae20:note-on", (ev) => {
+    if (!apadSwellState.syncRoot || !apadActiveKey) return;
+    if (activeChordId && activeChordId !== "solo") {
+      clearTimeout(rootSyncTimer);
+      const note = ev.detail?.note ?? 60;
+      rootSyncTimer = setTimeout(() => {
+        if (S.liveNoteActive && S.liveMidiNote === note) {
+          const concertPc = ((note + (S.currentTranspose || 0)) % 12 + 12) % 12;
+          syncPadToPitchClass(concertPc);
+        }
+      }, 200);
+    }
+  });
 
   // ✨ Realistic Metallic Mark Tree / Wind Chimes Synth + Lush 3.8s Stereo Hall Reverb
   let chimeReverbNode = null;
@@ -975,6 +1118,7 @@ function initSmartHarmonizer() {
       btn.textContent = kn;
       btn.onclick = () => {
         smartHarmState.keyRoot = idx;
+        bus.dispatchEvent(new CustomEvent("chord:root-change", { detail: { pitchClass: idx, source: "harmonizer" } }));
         if (smartHarmState.mode === "off" || SHARM_MODES[smartHarmState.mode]?.type === "fixed") {
           setSmartHarmMode("close4");
         } else {
@@ -1173,4 +1317,4 @@ function initEwiProControls() {
   renderEwiProUI();
 }
 
-export { initAmbientPadSynth, initEwiProControls, initSmartHarmonizer, onEwiRotatorNote, onSmartHarmonizerNote };
+export { apadSwellState, initAmbientPadSynth, initEwiProControls, initSmartHarmonizer, onEwiRotatorNote, onSmartHarmonizerNote, triggerApadKey };
