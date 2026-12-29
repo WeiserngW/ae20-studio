@@ -1,9 +1,9 @@
 // AE-20 Live Stage & Studio Suite — Module: js/ai-copilot.js
 import { S, bus } from "./state.js";
-import { SCENES_U05, STORAGE_KEYS, clampSceneIdx, loadStudioState, sanitizeExportObject, saveStudioState, showToast } from "./state.js";
-import { AE20_QUICK_TONES, clampMidi7, customPatches, favGroupView, getActiveFavPage, loadFavoritesState, pushFullEditorToAe20, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderFavorites, saveFavoritesState } from "./library-editor.js";
-import { sendProgramChange, sysexEnabled } from "./midi-sysex.js";
-import { SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyTranspose, editorSnapA, formatTransposeBadge, hudState, renderMasterFxUI, renderSetlist, resolveSceneRef, snapshotEditorA } from "./stage-setlist.js";
+import { SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, loadStudioState, sanitizeExportObject, saveStudioState, showToast } from "./state.js";
+import { AE20_QUICK_TONES, clampMidi7, customPatches, favGroupView, findFactoryTone, getActiveFavPage, loadFavoritesState, pushFullEditorToAe20, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderFavorites, renderMixerConsole, saveFavoritesState } from "./library-editor.js";
+import { sendAe20DT1, sendProgramChange, sysexEnabled } from "./midi-sysex.js";
+import { BITE_MODE_LABELS, BREATH_CURVE_LABELS, SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyTranspose, breathBiteState, editorSnapA, formatTransposeBadge, hudState, renderBreathCurveSvg, renderMasterFxUI, renderSetlist, resolveSceneRef, snapshotEditorA } from "./stage-setlist.js";
 // ============================================================================
 // AI Assistant Chatbot (Gemini + Claude with Live AE-20 MIDI/SysEx Actions)
 // ============================================================================
@@ -41,7 +41,8 @@ function loadAiConfig() {
         model,
         geminiKey: saved.geminiKey || "",
         claudeKey: saved.claudeKey || "",
-        autoApply: saved.autoApply !== false
+        autoApply: saved.autoApply !== false,
+        includeContext: saved.includeContext !== false
       };
     }
   } catch (_) {}
@@ -50,12 +51,210 @@ function loadAiConfig() {
     model: "gemini-3.5-flash-lite",
     geminiKey: "",
     claudeKey: "",
-    autoApply: true
+    autoApply: true,
+    includeContext: true
   };
 }
 
 function saveAiConfig() {
   localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(aiConfig));
+}
+
+function serializeActiveSceneContext() {
+  const ed = S.editorState || {};
+  const parts = (ed.parts || []).map((pt, i) => {
+    const toneObj = typeof findFactoryTone === "function" ? findFactoryTone(pt.msb, pt.lsb, pt.pc) : null;
+    return {
+      part: i + 1,
+      sw: pt.sw ? 1 : 0,
+      tone: toneObj ? toneObj.name : `${pt.msb}/${pt.lsb}/${pt.pc}`,
+      msb: pt.msb,
+      lsb: pt.lsb,
+      pc: pt.pc,
+      level: pt.level,
+      pan: pt.pan,
+      coarse: pt.coarse,
+      fine: pt.fine,
+      octave: pt.octave || 0,
+      cutoff: pt.cutoff || 0,
+      resonance: pt.resonance || 0,
+      eqLow: pt.eqLow || 0,
+      eqMid: pt.eqMid || 0,
+      eqHigh: pt.eqHigh || 0,
+      xfade: pt.xfade || 0,
+      monoPoly: pt.monoPoly ?? 2
+    };
+  });
+  return {
+    slot: hudState.slot,
+    sceneName: ed.name || hudState.name,
+    volume: ed.volume ?? 100,
+    transpose: S.currentTranspose || 0,
+    octave: ed.octave || 0,
+    fx: clone(ed.fx || {}),
+    s1: clone(ed.s1 || {}),
+    s2: clone(ed.s2 || {}),
+    breathCurve: BREATH_CURVE_LABELS[breathBiteState?.curve ?? 5] || "M",
+    biteMode: BITE_MODE_LABELS[breathBiteState?.biteMode ?? 0] || "Sax",
+    biteSense: (breathBiteState?.biteSense ?? 4) + 1,
+    parts
+  };
+}
+
+function captureFullEditorSnapshot() {
+  return {
+    editorState: clone(S.editorState),
+    transpose: S.currentTranspose || 0,
+    breathBite: clone(breathBiteState)
+  };
+}
+
+async function applyFullEditorSnapshot(snap, pushToHardware = true) {
+  if (!snap || !snap.editorState) return;
+  S.editorState = clone(snap.editorState);
+  if (snap.breathBite && breathBiteState) {
+    breathBiteState.curve = snap.breathBite.curve ?? breathBiteState.curve;
+    breathBiteState.biteMode = snap.breathBite.biteMode ?? breathBiteState.biteMode;
+    breathBiteState.biteSense = snap.breathBite.biteSense ?? breathBiteState.biteSense;
+    if (typeof renderBreathCurveSvg === "function") renderBreathCurveSvg();
+    if (S.selectedOut && sysexEnabled) {
+      sendAe20DT1([0x00, 0x00, 0x00, 0x3E], [breathBiteState.curve]);
+      sendAe20DT1([0x00, 0x00, 0x00, 0x41], [breathBiteState.biteMode]);
+      sendAe20DT1([0x00, 0x00, 0x00, 0x42], [breathBiteState.biteSense]);
+    }
+  }
+  renderEditorCommonUI();
+  renderEditorS1S2UI();
+  renderMasterFxUI();
+  renderEditorPartsUI();
+  if (typeof renderMixerConsole === "function") renderMixerConsole();
+  if (pushToHardware && S.selectedOut && sysexEnabled) {
+    await pushFullEditorToAe20();
+  }
+}
+
+function computeSceneSnapshotsDiff(beforeSnap, afterSnap) {
+  const diffs = [];
+  if (!beforeSnap?.editorState || !afterSnap?.editorState) return diffs;
+  const a = beforeSnap.editorState;
+  const b = afterSnap.editorState;
+
+  if (a.name !== b.name) diffs.push({ param: "Scene Name", before: a.name, after: b.name });
+  if (a.volume !== b.volume) diffs.push({ param: "Scene Volume", before: String(a.volume), after: String(b.volume) });
+  if (a.octave !== b.octave) diffs.push({ param: "Scene Octave", before: String(a.octave), after: String(b.octave) });
+
+  ["reverb", "delay", "chorus"].forEach((fxKey) => {
+    const fa = a.fx?.[fxKey], fb = b.fx?.[fxKey];
+    if (!fa || !fb) return;
+    const label = fxKey.charAt(0).toUpperCase() + fxKey.slice(1);
+    if (fa.sw !== fb.sw) diffs.push({ param: `${label} Switch`, before: fa.sw ? "ON" : "OFF", after: fb.sw ? "ON" : "OFF" });
+    if (fa.level !== fb.level) diffs.push({ param: `${label} Level`, before: String(fa.level), after: String(fb.level) });
+  });
+
+  if (a.s1?.func !== b.s1?.func) diffs.push({ param: "S1 Assign", before: `#${a.s1?.func}`, after: `#${b.s1?.func}` });
+  if (a.s2?.func !== b.s2?.func) diffs.push({ param: "S2 Assign", before: `#${a.s2?.func}`, after: `#${b.s2?.func}` });
+
+  if (beforeSnap.breathBite && afterSnap.breathBite) {
+    if (beforeSnap.breathBite.curve !== afterSnap.breathBite.curve) {
+      diffs.push({
+        param: "Breath Curve",
+        before: BREATH_CURVE_LABELS[beforeSnap.breathBite.curve] || String(beforeSnap.breathBite.curve),
+        after: BREATH_CURVE_LABELS[afterSnap.breathBite.curve] || String(afterSnap.breathBite.curve)
+      });
+    }
+    if (beforeSnap.breathBite.biteMode !== afterSnap.breathBite.biteMode) {
+      diffs.push({
+        param: "Bite Mode",
+        before: BITE_MODE_LABELS[beforeSnap.breathBite.biteMode] || String(beforeSnap.breathBite.biteMode),
+        after: BITE_MODE_LABELS[afterSnap.breathBite.biteMode] || String(afterSnap.breathBite.biteMode)
+      });
+    }
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const pa = a.parts?.[i], pb = b.parts?.[i];
+    if (!pa || !pb) continue;
+    const pLbl = `Part ${i + 1}`;
+    if (pa.sw !== pb.sw) diffs.push({ param: `${pLbl} Switch`, before: pa.sw ? "ON" : "OFF", after: pb.sw ? "ON" : "OFF" });
+    if (pa.msb !== pb.msb || pa.lsb !== pb.lsb || pa.pc !== pb.pc) {
+      const ta = findFactoryTone?.(pa.msb, pa.lsb, pa.pc)?.name || `${pa.msb}/${pa.lsb}/${pa.pc}`;
+      const tb = findFactoryTone?.(pb.msb, pb.lsb, pb.pc)?.name || `${pb.msb}/${pb.lsb}/${pb.pc}`;
+      diffs.push({ param: `${pLbl} Tone`, before: ta, after: tb });
+    }
+    const fields = [
+      ["level", "Level", ""],
+      ["pan", "Pan", ""],
+      ["coarse", "Coarse", " st"],
+      ["fine", "Fine", " c"],
+      ["cutoff", "Cutoff", ""],
+      ["resonance", "Resonance", ""],
+      ["eqLow", "EQ Low", " dB"],
+      ["eqMid", "EQ Mid", " dB"],
+      ["eqHigh", "EQ High", " dB"]
+    ];
+    fields.forEach(([k, title, unit]) => {
+      if ((pa[k] ?? 0) !== (pb[k] ?? 0)) {
+        const fmt = (v) => (unit && v > 0 ? `+${v}${unit}` : `${v}${unit}`);
+        diffs.push({ param: `${pLbl} ${title}`, before: fmt(pa[k] ?? 0), after: fmt(pb[k] ?? 0) });
+      }
+    });
+  }
+  return diffs;
+}
+
+function mutateSnapshotWithEditAction(snap, act) {
+  const ed = snap.editorState;
+  if (act.name) ed.name = String(act.name).slice(0, 16);
+  if (Number.isFinite(Number(act.volume))) ed.volume = clampMidi7(act.volume);
+  if (Number.isFinite(Number(act.transpose))) ed.transpose = Math.max(-5, Math.min(6, Number(act.transpose)));
+  if (Number.isFinite(Number(act.octave))) ed.octave = Math.max(-3, Math.min(3, Number(act.octave)));
+  if (Number.isFinite(Number(act.breathCurveIdx)) && snap.breathBite) {
+    snap.breathBite.curve = Math.max(0, Math.min(10, Number(act.breathCurveIdx)));
+  }
+  if (Number.isFinite(Number(act.biteModeIdx)) && snap.breathBite) {
+    snap.breathBite.biteMode = Math.max(0, Math.min(2, Number(act.biteModeIdx)));
+  }
+
+  if (act.s1 && typeof act.s1 === "object") {
+    if (Number.isFinite(Number(act.s1.func))) ed.s1.func = Math.max(0, Math.min(113, Number(act.s1.func)));
+    if (act.s1.mode !== undefined) ed.s1.mode = act.s1.mode ? 1 : 0;
+  }
+  if (act.s2 && typeof act.s2 === "object") {
+    if (Number.isFinite(Number(act.s2.func))) ed.s2.func = Math.max(0, Math.min(113, Number(act.s2.func)));
+    if (act.s2.mode !== undefined) ed.s2.mode = act.s2.mode ? 1 : 0;
+  }
+  if (act.fx && typeof act.fx === "object") {
+    ["reverb", "delay", "chorus"].forEach((k) => {
+      if (act.fx[k] && typeof act.fx[k] === "object") {
+        if (act.fx[k].sw !== undefined) ed.fx[k].sw = act.fx[k].sw ? 1 : 0;
+        if (act.fx[k].type !== undefined) ed.fx[k].type = clampMidi7(act.fx[k].type);
+        if (act.fx[k].level !== undefined) ed.fx[k].level = clampMidi7(act.fx[k].level);
+      }
+    });
+  }
+  if (Array.isArray(act.parts)) {
+    act.parts.forEach((pCfg) => {
+      const pIdx = (parseInt(pCfg.part, 10) || 1) - 1;
+      if (pIdx < 0 || pIdx > 3) return;
+      const pt = ed.parts[pIdx];
+      if (pCfg.sw !== undefined) pt.sw = pCfg.sw ? 1 : 0;
+      if (pCfg.msb !== undefined) pt.msb = clampMidi7(pCfg.msb);
+      if (pCfg.lsb !== undefined) pt.lsb = clampMidi7(pCfg.lsb);
+      if (pCfg.pc !== undefined) pt.pc = clampMidi7(pCfg.pc);
+      if (pCfg.level !== undefined) pt.level = clampMidi7(pCfg.level);
+      if (pCfg.pan !== undefined) pt.pan = clampMidi7(pCfg.pan);
+      if (pCfg.coarse !== undefined) pt.coarse = Math.max(-48, Math.min(48, Number(pCfg.coarse) || 0));
+      if (pCfg.fine !== undefined) pt.fine = Math.max(-50, Math.min(50, Number(pCfg.fine) || 0));
+      if (pCfg.reverb !== undefined) pt.reverb = clampMidi7(pCfg.reverb);
+      if (pCfg.chorus !== undefined) pt.chorus = clampMidi7(pCfg.chorus);
+      if (pCfg.cutoff !== undefined) pt.cutoff = Math.max(-64, Math.min(63, Number(pCfg.cutoff) || 0));
+      if (pCfg.resonance !== undefined) pt.resonance = Math.max(-64, Math.min(63, Number(pCfg.resonance) || 0));
+      if (pCfg.eqLow !== undefined) pt.eqLow = Math.max(-15, Math.min(15, Number(pCfg.eqLow) || 0));
+      if (pCfg.eqMid !== undefined) pt.eqMid = Math.max(-15, Math.min(15, Number(pCfg.eqMid) || 0));
+      if (pCfg.eqHigh !== undefined) pt.eqHigh = Math.max(-15, Math.min(15, Number(pCfg.eqHigh) || 0));
+    });
+  }
+  return snap;
 }
 
 function buildAe20SystemPrompt() {
@@ -72,14 +271,18 @@ function buildAe20SystemPrompt() {
     "preset:3:5=P03-05 JUNO Strings", "preset:4:3=P04-03 80's Synth Brass"
   ].join(", ");
 
-  return `คุณคือผู้เชี่ยวชาญ Roland Aerophone AE-20 และผู้ช่วยควบคุมเสียงสดในแอป "AE-20 Live Stage & Studio"
+  const sceneContextBlock = aiConfig.includeContext !== false
+    ? `\n\n[CURRENT_SCENE_CONTEXT_JSON]\n${JSON.stringify(serializeActiveSceneContext())}\n(ใช้ค่าจริงของ Scene ด้านบนเป็นฐานเวลาแต่งเสียง อธิบายเหตุผลสั้นๆ และส่งเฉพาะพารามิเตอร์ที่ปรับใน action "edit_scene")`
+    : "";
+
+  return `คุณคือผู้เชี่ยวชาญ Roland Aerophone AE-20 และ Context-Aware Sound Engineer ในแอป "AE-20 Live Stage & Studio"
 ตอบเป็นภาษาไทยที่กระชับ ชัดเจน และเป็นกันเองสำหรับนักดนตรี
 
 สถานะเครื่องตอนนี้:
 - เชื่อมต่อ MIDI: ${S.selectedOut ? S.selectedOut.name : "ยังไม่เชื่อมต่อ"} (SysEx: ${sysexEnabled ? "เปิด" : "ปิด"})
 - เสียงปัจจุบัน: ${hudState.slot} ${hudState.name}
 - คีย์ Transpose ปัจจุบัน: ${formatTransposeBadge(S.currentTranspose)}
-- คอร์ด 4-Voice ปัจจุบัน: ${activeChordId} (${S.chordVoicingDir})
+- คอร์ด 4-Voice ปัจจุบัน: ${activeChordId} (${S.chordVoicingDir})${sceneContextBlock}
 
 คลังเสียง U05: ${u05List}
 ตัวอย่าง Preset โรงงาน: ${samplePresets}
@@ -305,6 +508,25 @@ function runOfflineAiFallback(userMessage) {
     tips.push("ตั้ง Transpose เป็น **C (0)** ให้แล้วครับ");
   }
 
+  // Context-aware offline sound engineering (EQ bright/warm, lush reverb)
+  if (/(ใสขึ้น|สว่าง|ทึบ|พุ่ง|cut|bright)/i.test(q)) {
+    const p1 = S.editorState?.parts?.[0] || { eqLow: 0, eqHigh: 0, cutoff: 0 };
+    actions.push({
+      type: "edit_scene",
+      parts: [{ part: 1, eqLow: Math.max(-15, (p1.eqLow || 0) - 2), eqHigh: Math.min(15, (p1.eqHigh || 0) + 4), cutoff: Math.min(63, (p1.cutoff || 0) + 8) }]
+    });
+    tips.push("🎚️ ปรับ EQ ลด Low -2 dB, เพิ่ม High +4 dB และเปิด Cutoff +8 ให้เสียงใสพุ่งขึ้นแล้วครับ");
+  } else if (/(อุ่น|นุ่ม|บาดหู|warm|smooth)/i.test(q)) {
+    const p1 = S.editorState?.parts?.[0] || { eqLow: 0, eqHigh: 0, cutoff: 0 };
+    const revLvl = S.editorState?.fx?.reverb?.level ?? 50;
+    actions.push({
+      type: "edit_scene",
+      fx: { reverb: { sw: 1, level: Math.min(110, revLvl + 16) } },
+      parts: [{ part: 1, eqHigh: Math.max(-15, (p1.eqHigh || 0) - 3), cutoff: Math.max(-64, (p1.cutoff || 0) - 8) }]
+    });
+    tips.push("🎷 ปรับลด High -3 dB, ลด Cutoff -8 และเติม Reverb ให้นุ่มอุ่นขึ้นแล้วครับ");
+  }
+
   // Match scenes by keyword
   let matched = [];
   if (allScenes.length > 0 && keywords.length > 0) {
@@ -329,7 +551,7 @@ function runOfflineAiFallback(userMessage) {
   }
 
   if (actions.length > 0) {
-    reply += "\n```json\n" + JSON.stringify({ actions }) + "\n```";
+    reply += "\n```ae20-actions\n" + JSON.stringify(actions) + "\n```";
   }
   return reply;
 }
@@ -521,6 +743,90 @@ function renderAiMessages() {
       div.appendChild(wrap);
     }
 
+    // Phase 3: Before -> After Parameter Diff Card with Apply / A/B Compare / Revert
+    if (msg.sceneDiff && msg.sceneDiff.diffs && msg.sceneDiff.diffs.length > 0) {
+      const card = document.createElement("div");
+      card.className = "ai-diff-card";
+
+      const head = document.createElement("div");
+      head.className = "ai-diff-head";
+      const title = document.createElement("strong");
+      title.textContent = `🎚️ Proposed Changes (${msg.sceneDiff.diffs.length} รายการ)`;
+      const statePill = document.createElement("span");
+      statePill.className = "ai-diff-pill " + (msg.sceneDiff.activeSide === "after" ? "is-after" : "is-before");
+      statePill.textContent = msg.sceneDiff.activeSide === "after" ? "กำลังฟัง: B (AI แต่ง)" : "กำลังฟัง: A (เสียงเดิม)";
+      head.append(title, statePill);
+      card.appendChild(head);
+
+      const list = document.createElement("div");
+      list.className = "ai-diff-list";
+      msg.sceneDiff.diffs.forEach((d) => {
+        const row = document.createElement("div");
+        row.className = "ai-diff-row";
+        const pEl = document.createElement("span");
+        pEl.className = "ai-diff-param";
+        pEl.textContent = d.param;
+
+        const vWrap = document.createElement("span");
+        vWrap.className = "ai-diff-vals";
+        const bEl = document.createElement("span");
+        bEl.className = "ai-val-before";
+        bEl.textContent = d.before;
+        const arr = document.createElement("span");
+        arr.textContent = " → ";
+        const aEl = document.createElement("strong");
+        aEl.className = "ai-val-after";
+        aEl.textContent = d.after;
+        vWrap.append(bEl, arr, aEl);
+
+        row.append(pEl, vWrap);
+        list.appendChild(row);
+      });
+      card.appendChild(list);
+
+      const btnBar = document.createElement("div");
+      btnBar.className = "ai-diff-btns";
+
+      const applyBtn = document.createElement("button");
+      applyBtn.type = "button";
+      applyBtn.className = "primary";
+      applyBtn.textContent = "✅ Apply to AE-20";
+      applyBtn.onclick = async () => {
+        await applyFullEditorSnapshot(msg.sceneDiff.afterSnap, true);
+        msg.sceneDiff.activeSide = "after";
+        msg.applied = true;
+        renderAiMessages();
+        showToast("✅ ส่งค่าที่ AI ปรับเข้า AE-20 + อัปเดต Scene Editor แล้ว");
+      };
+
+      const abBtn = document.createElement("button");
+      abBtn.type = "button";
+      abBtn.textContent = msg.sceneDiff.activeSide === "after" ? "🔀 A/B: สลับฟัง A (เดิม)" : "🔀 A/B: สลับฟัง B (AI)";
+      abBtn.onclick = async () => {
+        const nextSide = msg.sceneDiff.activeSide === "after" ? "before" : "after";
+        const snap = nextSide === "after" ? msg.sceneDiff.afterSnap : msg.sceneDiff.beforeSnap;
+        await applyFullEditorSnapshot(snap, true);
+        msg.sceneDiff.activeSide = nextSide;
+        renderAiMessages();
+        showToast(nextSide === "after" ? "🔀 กำลังฟัง B (ค่าที่ AI แต่ง)" : "🔀 กำลังฟัง A (ค่าเดิมก่อนแต่ง)");
+      };
+
+      const revertBtn = document.createElement("button");
+      revertBtn.type = "button";
+      revertBtn.className = "danger";
+      revertBtn.textContent = "↩️ Revert (คืนค่าเดิม)";
+      revertBtn.onclick = async () => {
+        await applyFullEditorSnapshot(msg.sceneDiff.beforeSnap, true);
+        msg.sceneDiff.activeSide = "before";
+        renderAiMessages();
+        showToast("↩️ คืนค่าเดิมก่อนที่ AI จะปรับเรียบร้อยแล้ว");
+      };
+
+      btnBar.append(applyBtn, abBtn, revertBtn);
+      card.appendChild(btnBar);
+      div.appendChild(card);
+    }
+
     box.appendChild(div);
   });
 
@@ -572,10 +878,27 @@ async function sendAiChatPrompt(promptText) {
   renderAiMessages();
 
   try {
+    const beforeSnap = captureFullEditorSnapshot();
     const rawReply = await callAiProvider(text);
     const { cleanText, actions } = parseAiResponseActions(rawReply);
     let summaries = [];
     let applied = false;
+    let sceneDiff = null;
+
+    const editActs = actions.filter((a) => a && a.type === "edit_scene");
+    if (editActs.length > 0) {
+      const proposedSnap = clone(beforeSnap);
+      editActs.forEach((act) => mutateSnapshotWithEditAction(proposedSnap, act));
+      const diffs = computeSceneSnapshotsDiff(beforeSnap, proposedSnap);
+      if (diffs.length > 0) {
+        sceneDiff = {
+          beforeSnap,
+          afterSnap: proposedSnap,
+          diffs,
+          activeSide: aiConfig.autoApply ? "after" : "before"
+        };
+      }
+    }
 
     if (actions.length > 0 && aiConfig.autoApply) {
       summaries = await executeAiActions(actions);
@@ -587,7 +910,8 @@ async function sendAiChatPrompt(promptText) {
       text: cleanText || "ดำเนินการเรียบร้อยครับ",
       actions,
       summaries,
-      applied
+      applied,
+      sceneDiff
     });
   } catch (err) {
     aiHistory.push({ role: "error", text: `เกิดข้อผิดพลาด: ${err.message}` });
@@ -601,6 +925,23 @@ async function sendAiChatPrompt(promptText) {
 function initAiChatbot() {
   syncAiSettingsUI();
   renderAiMessages();
+
+  const ctxChip = document.getElementById("btnAiContextToggle");
+  const syncCtxChip = () => {
+    if (!ctxChip) return;
+    const on = aiConfig.includeContext !== false;
+    ctxChip.classList.toggle("active", on);
+    ctxChip.textContent = on ? "🎛️ Include Current Scene Context: ON" : "🎛️ Include Current Scene Context: OFF";
+  };
+  syncCtxChip();
+  if (ctxChip) {
+    ctxChip.onclick = () => {
+      aiConfig.includeContext = !(aiConfig.includeContext !== false);
+      saveAiConfig();
+      syncCtxChip();
+      showToast(aiConfig.includeContext ? "🎛️ แนบพารามิเตอร์เสียงปัจจุบันส่งให้ AI แล้ว" : "ปิดการแนบ Context เสียงปัจจุบัน");
+    };
+  }
 
   document.getElementById("aiProviderSelect").onchange = (e) => {
     aiConfig.provider = e.target.value === "claude" ? "claude" : "gemini";
@@ -794,5 +1135,5 @@ function initCloudSync() {
 }
 
 
-export { initAiChatbot, initCloudSync, scheduleCloudSyncPush };
+export { applyFullEditorSnapshot, captureFullEditorSnapshot, computeSceneSnapshotsDiff, initAiChatbot, initCloudSync, mutateSnapshotWithEditAction, scheduleCloudSyncPush, sendAiChatPrompt, serializeActiveSceneContext };
 bus.addEventListener("cloud:push", () => scheduleCloudSyncPush());

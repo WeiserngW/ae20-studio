@@ -1101,6 +1101,7 @@
       <!-- AI Chat Window -->
       <div class="panel ai-chat-panel">
         <div class="ai-quick-prompts">
+          <button type="button" id="btnAiContextToggle" class="ai-context-chip active" title="แนบ JSON สแนปช็อตของเสียงที่กำลังเปิดอยู่ (4 Parts, EQ, FX, Breath/Bite, S1/S2) ส่งให้ AI วิเคราะห์ก่อนแต่งเสียง">🎛️ Include Current Scene Context: ON</button>
           <button type="button" class="ai-chip" data-prompt="ช่วยคัดเสียงที่ใช้งานจริงบ่อยสุด 6 เสียง (Sax, Flute, Brass, Synth, Strings) แล้วเอาไปวางลงหน้า Favorite 1 ให้เลย">⭐ จัด 6 เสียงใส่ Favorite 1</button>
           <button type="button" class="ai-chip" data-prompt="แนะนำเสียงแซกซ์โซโล่อุ่นๆ สำหรับเพลงช้า แล้วเปลี่ยนเสียงให้เลย">🎷 แซกซ์โซโล่อุ่นๆ</button>
           <button type="button" class="ai-chip" data-prompt="แต่งเสียง Synth ยุค 80s หนาๆ กว้างๆ Stereo + Reverb ฉ่ำๆ ส่งเข้าเครื่องเลย">🎹 แต่ง Synth 80s หนาๆ</button>
@@ -1192,9 +1193,9 @@
     </div>
   </section>
 
-  <!-- VIEW 4: .SVD PATCHER -->
+  <!-- VIEW 4: .SVD PATCHER + MULTI-BANK U01-U12 WORKSPACE + VISUAL .SVD DIFF -->
   <section id="view-patcher" class="hidden">
-    <div class="patcher-box">
+    <div class="patcher-box" style="margin-bottom:16px;">
       <h2 style="font-size:20px; margin-bottom:6px;">AE-20 .SVD Patcher (Bank U05: U05-01 – U05-18)</h2>
       <p style="font-size:13.5px; color:var(--text-muted);">
         เลือกไฟล์ <strong>AE-20_BKUP@.SVD</strong> ต้นฉบับ ระบบจะเขียนทั้ง 18 สูตรเสียงลงช่องว่าง <strong>U05-01 ถึง U05-18</strong> โดยไม่ทับเสียงเดิมใน U01–U04 (ทำงาน Offline 100% บนเครื่องของคุณ)
@@ -1207,6 +1208,115 @@
         สร้างและดาวน์โหลดไฟล์ .SVD (U05-01 – U05-18)
       </button>
       <div id="svdConsole" class="console hidden"></div>
+    </div>
+
+    <!-- Multi-Bank .SVD Browser & Reorderer (U01–U12, 600 Slots) -->
+    <div class="panel" style="margin-bottom:16px;">
+      <div class="panel-title" style="flex-wrap:wrap; gap:8px;">
+        <span>🗂️ Multi-Bank .SVD Workspace (U01–U12 • 600 User Slots)</span>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btnSvdCaptureLive" class="primary" disabled title="ดึงค่า Temporary Scene สดจากเครื่อง AE-20 ผ่าน SysEx (หรือจาก Scene Editor) มาเขียนลงช่องที่เลือก">📡 Capture Live Scene → Slot</button>
+          <button type="button" id="btnExportWorkspaceSvd" disabled title="ส่งออกไฟล์ .SVD ที่แก้ไข/สลับช่องใน Workspace แล้ว">💾 Export .SVD</button>
+        </div>
+      </div>
+
+      <div class="svd-ws-toolbar">
+        <select id="svdBankFilter" aria-label="เลือก User Bank">
+          <option value="1">Bank U01 (01–50)</option>
+          <option value="2">Bank U02 (01–50)</option>
+          <option value="3">Bank U03 (01–50)</option>
+          <option value="4">Bank U04 (01–50)</option>
+          <option value="5" selected>Bank U05 (01–50)</option>
+          <option value="6">Bank U06 (01–50)</option>
+          <option value="7">Bank U07 (01–50)</option>
+          <option value="8">Bank U08 (01–50)</option>
+          <option value="9">Bank U09 (01–50)</option>
+          <option value="10">Bank U10 (01–50)</option>
+          <option value="11">Bank U11 (01–50)</option>
+          <option value="12">Bank U12 (01–50)</option>
+          <option value="all">ทุก Bank (U01–U12 • 600 ช่อง)</option>
+        </select>
+        <input type="text" id="svdSlotSearch" placeholder="ค้นหาชื่อเสียง / ช่อง เช่น Alto, U05-01..." />
+        <button type="button" id="btnSvdCopySlot" disabled>📋 Copy</button>
+        <button type="button" id="btnSvdPasteSlot" disabled>📥 Paste</button>
+        <button type="button" id="btnSvdSwapSlot" disabled>⇄ Swap</button>
+        <button type="button" id="btnSvdRenameSlot" disabled>✏️ เปลี่ยนชื่อ</button>
+      </div>
+
+      <div id="svdSelectedDetail" class="svd-selected-detail">โหลดไฟล์ .SVD ด้านบนเพื่อเปิดดูและจัดการ User Scene ทั้ง 600 ช่อง (U01–U12)</div>
+      <div id="svdSlotsGrid" class="svd-slots-grid"></div>
+    </div>
+
+    <!-- Visual .SVD Diff Tool (File A vs File B + Cherry-Pick B -> A) -->
+    <div class="panel">
+      <div class="panel-title" style="flex-wrap:wrap; gap:8px;">
+        <span>🔍 Visual .SVD Diff &amp; Cherry-Pick (เทียบความต่าง 2 ไฟล์ .SVD)</span>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btnSvdCherryPickAll" disabled>🍒 Cherry-Pick ทุกช่องที่แสดง (B → A)</button>
+          <button type="button" id="btnSvdExportMergedA" class="primary" disabled>💾 ดาวน์โหลดไฟล์ A (Merged)</button>
+        </div>
+      </div>
+
+      <div class="svd-diff-loaders">
+        <div class="svd-diff-filebox">
+          <div>
+            <strong>File A (Baseline / ต้นทาง)</strong>
+            <div id="svdDiffLabelA" class="svd-diff-fn">ยังไม่ได้เลือกไฟล์ A</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" id="btnSvdLoadA">📂 เลือก File A</button>
+            <button type="button" id="btnSvdUseWorkspaceA">ใช้จาก Workspace</button>
+            <input type="file" id="svdDiffFileA" accept=".svd,.SVD" hidden />
+          </div>
+        </div>
+
+        <div class="svd-diff-filebox">
+          <div>
+            <strong>File B (Updated / ตัวเทียบ)</strong>
+            <div id="svdDiffLabelB" class="svd-diff-fn">ยังไม่ได้เลือกไฟล์ B</div>
+          </div>
+          <div>
+            <button type="button" id="btnSvdLoadB">📂 เลือก File B</button>
+            <input type="file" id="svdDiffFileB" accept=".svd,.SVD" hidden />
+          </div>
+        </div>
+      </div>
+
+      <div class="svd-ws-toolbar" style="margin-top:10px;">
+        <select id="svdDiffBankFilter" aria-label="กรอง Bank ในตาราง Diff">
+          <option value="all">แสดงความต่างทุก Bank (U01–U12)</option>
+          <option value="1">เฉพาะ Bank U01</option>
+          <option value="2">เฉพาะ Bank U02</option>
+          <option value="3">เฉพาะ Bank U03</option>
+          <option value="4">เฉพาะ Bank U04</option>
+          <option value="5">เฉพาะ Bank U05</option>
+          <option value="6">เฉพาะ Bank U06</option>
+          <option value="7">เฉพาะ Bank U07</option>
+          <option value="8">เฉพาะ Bank U08</option>
+          <option value="9">เฉพาะ Bank U09</option>
+          <option value="10">เฉพาะ Bank U10</option>
+          <option value="11">เฉพาะ Bank U11</option>
+          <option value="12">เฉพาะ Bank U12</option>
+        </select>
+        <input type="text" id="svdDiffSearch" placeholder="กรองเฉพาะคำค้น เช่น Sax, U05, Tone..." />
+      </div>
+
+      <div id="svdDiffSummary" class="svd-selected-detail">เลือก File A และ File B เพื่อเปรียบเทียบ User Scene ทั้ง 600 ช่อง</div>
+
+      <div class="svd-diff-table-wrap">
+        <table class="svd-diff-table">
+          <thead>
+            <tr>
+              <th>Slot</th>
+              <th>ชื่อเสียง (File A → File B)</th>
+              <th>Bytes</th>
+              <th>สรุปพารามิเตอร์ที่เปลี่ยน</th>
+              <th>รวมเสียง</th>
+            </tr>
+          </thead>
+          <tbody id="svdDiffTableBody"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 </main>
