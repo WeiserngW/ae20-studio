@@ -98,20 +98,22 @@ function formatMappingLabel(m) {
 }
 
 // ============================================================================
-// M-VAVE Chocolate Plus MAX-VALUE ENGINE:
-// • 4 Instant Stage Profiles (switchable on-screen OR hands-free [C]+[D] dual stomp!)
-// • 8 Actions from 4 Switches (Tap vs. Hold > 360ms + 0ms instant percussion tap)
-// • Physical Switch Mapping ([A][B][C][D] taught ONCE, works across all 4 profiles!)
-// • TRS Expression Pedal Router (Super Knob Morph / Wah CC#74 / Reverb / Pad Volume)
-// • On-Stage Mini Pedal Strip right on Favorite / Perform screens
+// M-VAVE Chocolate Plus MAX-VALUE 6-SWITCH ENGINE (A, B, C, D + E [A+B] + F [C+D]):
+// • 6 Switches × Tap/Hold = 12 Instant Stage Commands per Profile!
+// • Supports BOTH CubeSuite 6-Switch Custom Mode (dedicated E/F MIDI codes) AND
+//   automatic Dual-Stomp detection ([A]+[B] -> E, [C]+[D] -> F) in 4-switch mode!
+// • 4 Instant Stage Profiles + TRS Expression Pedal Router + On-Stage Mini Strip
 // ============================================================================
-const PEDAL_LABELS = ["A", "B", "C", "D"];
+const PEDAL_LABELS = ["A", "B", "C", "D", "E (A+B)", "F (C+D)"];
+const PEDAL_MINI_LABELS = ["A", "B", "C", "D", "E•AB", "F•CD"];
 const PROFILE_ORDER = ["allrounder", "ewi_solo", "handsfree_gig", "party_show"];
-let quickLearnStep = -1; // -1 = inactive, 0..3 = learning physical [A]..[D]
+let quickLearnStep = -1;     // -1 = inactive, 0..quickLearnMax-1 = wizard step
+let quickLearnMax = 6;       // 4 (A..D) or 6 (A..F)
+let singleSwitchLearnIdx = -1; // -1 = inactive, 0..5 = learning single switch [A]..[F]
 let learningExprCc = false;
-const switchHoldTimers = [null, null, null, null];
-const switchHoldFired = [false, false, false, false];
-const switchLastDownTs = [0, 0, 0, 0];
+const switchHoldTimers = [null, null, null, null, null, null];
+const switchHoldFired = [false, false, false, false, false, false];
+const switchLastDownTs = [0, 0, 0, 0, 0, 0];
 
 function ensurePedalConfigShape() {
   const cfg = S.midiConfig;
@@ -119,22 +121,40 @@ function ensurePedalConfigShape() {
     cfg.activePedalProfile = "allrounder";
   }
   const prof = PEDAL_PROFILES[cfg.activePedalProfile];
-  if (!Array.isArray(cfg.pedalSlots) || cfg.pedalSlots.length !== 4) {
+  if (!Array.isArray(cfg.pedalSlots)) {
+    cfg.pedalSlots = [...prof.tap];
+  } else if (cfg.pedalSlots.length === 4) {
+    cfg.pedalSlots.push(prof.tap[4], prof.tap[5]);
+  } else if (cfg.pedalSlots.length !== 6) {
     cfg.pedalSlots = [...prof.tap];
   }
-  if (!Array.isArray(cfg.pedalHoldSlots) || cfg.pedalHoldSlots.length !== 4) {
+
+  if (!Array.isArray(cfg.pedalHoldSlots)) {
+    cfg.pedalHoldSlots = [...prof.hold];
+  } else if (cfg.pedalHoldSlots.length === 4) {
+    cfg.pedalHoldSlots.push(prof.hold[4], prof.hold[5]);
+  } else if (cfg.pedalHoldSlots.length !== 6) {
     cfg.pedalHoldSlots = [...prof.hold];
   }
-  if (!Array.isArray(cfg.pedalSwitchMaps) || cfg.pedalSwitchMaps.length !== 4) {
-    cfg.pedalSwitchMaps = [
-      { type: "pc", channel: 1, number: 0 },
-      { type: "pc", channel: 1, number: 1 },
-      { type: "pc", channel: 1, number: 2 },
-      { type: "pc", channel: 1, number: 3 }
-    ];
+
+  const defaultMaps = [
+    { type: "pc", channel: 1, number: 0 },
+    { type: "pc", channel: 1, number: 1 },
+    { type: "pc", channel: 1, number: 2 },
+    { type: "pc", channel: 1, number: 3 },
+    { type: "cc", channel: 1, number: 24 },
+    { type: "cc", channel: 1, number: 25 }
+  ];
+  if (!Array.isArray(cfg.pedalSwitchMaps)) {
+    cfg.pedalSwitchMaps = defaultMaps;
+  } else if (cfg.pedalSwitchMaps.length === 4) {
+    cfg.pedalSwitchMaps.push(defaultMaps[4], defaultMaps[5]);
+  } else if (cfg.pedalSwitchMaps.length !== 6) {
+    cfg.pedalSwitchMaps = defaultMaps;
   }
+
   if (!cfg.exprPedal || typeof cfg.exprPedal !== "object") {
-    cfg.exprPedal = { cc: 25, target: "off" };
+    cfg.exprPedal = { cc: 11, target: "off" };
   }
   if (cfg.showStagePedalStrip === undefined) cfg.showStagePedalStrip = true;
   return cfg;
@@ -168,10 +188,10 @@ function applyPedalProfile(profileId, silent = false) {
   return true;
 }
 
-function cyclePedalProfile() {
+function cyclePedalProfile(delta = 1) {
   ensurePedalConfigShape();
   const idx = PROFILE_ORDER.indexOf(S.midiConfig.activePedalProfile);
-  const nextId = PROFILE_ORDER[(idx + 1) % PROFILE_ORDER.length];
+  const nextId = PROFILE_ORDER[((idx + delta) % PROFILE_ORDER.length + PROFILE_ORDER.length) % PROFILE_ORDER.length];
   applyPedalProfile(nextId, false);
 }
 
@@ -224,20 +244,23 @@ function renderOnStagePedalStrip() {
   const cellsBox = document.getElementById("stagePedalMiniCells");
   if (cellsBox) {
     cellsBox.innerHTML = "";
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       const tapMeta = getActionMeta(cfg.pedalSlots[i]);
       const holdKey = cfg.pedalHoldSlots[i];
       const holdMeta = holdKey && holdKey !== "none" ? getActionMeta(holdKey) : null;
+      const isCombo = i >= 4;
 
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "sp-mini-switch" + ((isActionLatchedOn(tapMeta.key) || (holdMeta && isActionLatchedOn(holdMeta.key))) ? " latched-on" : "");
+      btn.className = "sp-mini-switch"
+        + (isCombo ? " sp-mini-combo" : "")
+        + ((isActionLatchedOn(tapMeta.key) || (holdMeta && isActionLatchedOn(holdMeta.key))) ? " latched-on" : "");
       btn.dataset.pslot = String(i);
       btn.title = holdMeta
         ? `[${PEDAL_LABELS[i]}] แตะสั้น: ${tapMeta.shortLabel} • กดค้าง: ${holdMeta.shortLabel}`
         : `[${PEDAL_LABELS[i]}] ${tapMeta.shortLabel}`;
       btn.innerHTML = `
-        <span class="sp-mini-let">${PEDAL_LABELS[i]}</span>
+        <span class="sp-mini-let">${PEDAL_MINI_LABELS[i]}</span>
         <span class="sp-mini-tap">${tapMeta.shortLabel}</span>
         ${holdMeta ? `<span class="sp-mini-hold">ค้าง: ${holdMeta.shortLabel}</span>` : ""}
       `;
@@ -271,9 +294,12 @@ function renderMvavePedalboard() {
   });
 
   if (wizBanner) {
-    if (quickLearnStep >= 0 && quickLearnStep < 4) {
+    if (singleSwitchLearnIdx >= 0 && singleSwitchLearnIdx < 6) {
       wizBanner.classList.remove("hidden");
-      wizBanner.textContent = `🦶 ก้าวที่ ${quickLearnStep + 1}/4: เหยียบปุ่ม [${PEDAL_LABELS[quickLearnStep]}] บน M-VAVE ตอนนี้เลย! (สอนแค่ครั้งเดียว ใช้ได้กับทุกโหมด Profile)`;
+      wizBanner.textContent = `🎯 กำลังรอสัญญาณสำหรับปุ่ม [${PEDAL_LABELS[singleSwitchLearnIdx]}]: เหยียบปุ่มนี้บน M-VAVE ตอนนี้เลย!`;
+    } else if (quickLearnStep >= 0 && quickLearnStep < quickLearnMax) {
+      wizBanner.classList.remove("hidden");
+      wizBanner.textContent = `🦶 ก้าวที่ ${quickLearnStep + 1}/${quickLearnMax}: เหยียบปุ่ม [${PEDAL_LABELS[quickLearnStep]}] บน M-VAVE ตอนนี้เลย! (สอนแค่ครั้งเดียว ใช้ได้กับทุกโหมด Profile)`;
     } else if (learningExprCc) {
       wizBanner.classList.remove("hidden");
       wizBanner.textContent = "🦶 ขยับแป้น Expression Pedal (ช่อง TRS ด้านหลัง M-VAVE) เพื่อจับคู่หมายเลข CC...";
@@ -282,32 +308,54 @@ function renderMvavePedalboard() {
     }
   }
 
-  grid.innerHTML = "";
-  for (let idx = 0; idx < 4; idx++) {
+  const buildSwitchCard = (idx, isComboEF = false) => {
     const tapKey = cfg.pedalSlots[idx];
     const holdKey = cfg.pedalHoldSlots[idx] || "none";
     const tapObj = getActionMeta(tapKey);
     const holdObj = getActionMeta(holdKey);
     const swMap = cfg.pedalSwitchMaps[idx];
-    const isWizStep = quickLearnStep === idx;
+    const isLearningThis = (quickLearnStep === idx) || (singleSwitchLearnIdx === idx);
 
     const col = document.createElement("div");
-    col.className = "mvave-switch-col";
+    col.className = "mvave-switch-col" + (isComboEF ? " mvave-combo-col" : "");
 
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "mvave-footswitch" + (isWizStep ? " learning" : "");
+    btn.className = "mvave-footswitch" + (isComboEF ? " mvave-combo-switch" : "") + (isLearningThis ? " learning" : "");
     btn.dataset.pslot = String(idx);
     btn.dataset.act = tapObj.key;
-    btn.title = "แตะเพื่อทดสอบเสียง/คำสั่ง Tap • กดค้างบนแป้นจริง (โหมด CC Momentary) เพื่อใช้คำสั่ง Hold";
+    btn.title = isComboEF
+      ? `ปุ่มคู่ [${PEDAL_LABELS[idx]}]: แตะเพื่อทดสอบ • รองรับทั้งเหยียบคู่ A+B / C+D อัตโนมัติ และรหัสแยก E / F จากแอป CubeSuite!`
+      : "แตะเพื่อทดสอบเสียง/คำสั่ง Tap • กดค้างบนแป้นจริง (โหมด CC Momentary) เพื่อใช้คำสั่ง Hold";
     btn.innerHTML = `
-      <span class="mvave-led"></span>
-      <span class="mvave-letter">[${PEDAL_LABELS[idx]}]</span>
+      <div class="mvave-sw-toprow">
+        <span class="mvave-led"></span>
+        <span class="mvave-letter">[${PEDAL_LABELS[idx]}]</span>
+        <span class="mvave-single-learn" data-swlearn="${idx}" title="สอนรหัส MIDI เฉพาะปุ่ม [${PEDAL_LABELS[idx]}]">${singleSwitchLearnIdx === idx ? "✕" : "🎯"}</span>
+      </div>
       <strong class="mvave-act-name">${tapObj.shortLabel}</strong>
       <span class="mvave-hold-sub">${holdKey !== "none" ? `ค้าง: ${holdObj.shortLabel}` : "ไม่มีคำสั่งค้าง"}</span>
-      <span class="mvave-midi-tag">${isWizStep ? "รอเหยียบ..." : formatMappingLabel(swMap)}</span>
+      <span class="mvave-midi-tag">${isLearningThis ? "รอเหยียบ..." : (isComboEF ? `${formatMappingLabel(swMap)} / เหยียบคู่` : formatMappingLabel(swMap))}</span>
     `;
-    btn.onclick = () => {
+    btn.onclick = (ev) => {
+      const learnHit = ev.target.closest("[data-swlearn]");
+      if (learnHit) {
+        ev.stopPropagation();
+        const targetIdx = parseInt(learnHit.dataset.swlearn, 10);
+        const startSingle = async () => {
+          if (!S.midiAccess) await initMIDI();
+          quickLearnStep = -1;
+          learningExprCc = false;
+          S.learningAction = null;
+          singleSwitchLearnIdx = (singleSwitchLearnIdx === targetIdx) ? -1 : targetIdx;
+          renderMidiSettings();
+          if (singleSwitchLearnIdx >= 0) {
+            showToast(`🎯 เหยียบปุ่ม [${PEDAL_LABELS[targetIdx]}] บน M-VAVE เพื่อจับคู่ได้เลย!`);
+          }
+        };
+        startSingle();
+        return;
+      }
       executeMappedAction(tapObj.key);
       flashPedalSlotUI(idx, true);
     };
@@ -344,7 +392,24 @@ function renderMvavePedalboard() {
     });
 
     col.append(btn, tapSel, holdSel);
-    grid.appendChild(col);
+    return col;
+  };
+
+  // Top Combo Row: [E (A+B)] above A-B, [F (C+D)] above C-D (authentic M-VAVE Chocolate Plus layout!)
+  const comboGrid = document.getElementById("mvaveComboGrid");
+  if (comboGrid) {
+    comboGrid.innerHTML = "";
+    comboGrid.append(buildSwitchCard(4, true), buildSwitchCard(5, true));
+  }
+
+  // Main 4 Footswitches Row: [A] [B] [C] [D]
+  grid.innerHTML = "";
+  for (let idx = 0; idx < 4; idx++) {
+    grid.appendChild(buildSwitchCard(idx, false));
+  }
+  if (!comboGrid) {
+    // Fallback if combo container missing
+    grid.append(buildSwitchCard(4, true), buildSwitchCard(5, true));
   }
 
   syncMvavePedalLeds();
@@ -361,40 +426,51 @@ function renderMvavePedalboard() {
       showToast(`🦶 Expression Pedal → ${e.target.options[e.target.selectedIndex].text}`);
     };
   }
-  if (exprCcLbl) exprCcLbl.textContent = `CC #${cfg.exprPedal.cc ?? 25}`;
+  if (exprCcLbl) exprCcLbl.textContent = `CC #${cfg.exprPedal.cc ?? 11}`;
   if (exprLearnBtn && !exprLearnBtn.dataset.bound) {
     exprLearnBtn.dataset.bound = "1";
     exprLearnBtn.onclick = async () => {
       if (!S.midiAccess) await initMIDI();
       learningExprCc = !learningExprCc;
       quickLearnStep = -1;
+      singleSwitchLearnIdx = -1;
       S.learningAction = null;
       exprLearnBtn.textContent = learningExprCc ? "✕ ยกเลิก" : "🎯 Learn CC";
       renderMvavePedalboard();
     };
   }
 
-  // Quick-Learn 4 physical switches button
-  const wizBtn = document.getElementById("btnMvaveQuickLearn4");
-  if (wizBtn && !wizBtn.dataset.bound) {
-    wizBtn.dataset.bound = "1";
-    wizBtn.onclick = async () => {
+  // Quick-Learn 4 switches (A-D) & 6 switches (A-F) buttons
+  const syncWizBtnLabels = () => {
+    const b4 = document.getElementById("btnMvaveQuickLearn4");
+    const b6 = document.getElementById("btnMvaveQuickLearn6");
+    if (b4) b4.textContent = (quickLearnStep >= 0 && quickLearnMax === 4) ? "✕ ยกเลิกสอน 4 ปุ่ม" : "🎯 สอนด่วน 4 ปุ่ม (A→D)";
+    if (b6) b6.textContent = (quickLearnStep >= 0 && quickLearnMax === 6) ? "✕ ยกเลิกสอน 6 ปุ่ม" : "🎯 สอนครบ 6 ปุ่ม (A→F)";
+  };
+  syncWizBtnLabels();
+
+  const bindWizBtn = (btnId, count) => {
+    const btn = document.getElementById(btnId);
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.onclick = async () => {
       if (!S.midiAccess) await initMIDI();
       learningExprCc = false;
-      if (quickLearnStep >= 0) {
+      singleSwitchLearnIdx = -1;
+      S.learningAction = null;
+      if (quickLearnStep >= 0 && quickLearnMax === count) {
         quickLearnStep = -1;
-        S.learningAction = null;
-        wizBtn.textContent = "🎯 สอนปุ่มด่วน 4 ก้าว (เหยียบ A → B → C → D)";
         renderMidiSettings();
         return;
       }
+      quickLearnMax = count;
       quickLearnStep = 0;
-      S.learningAction = null;
-      wizBtn.textContent = "✕ ยกเลิกโหมดสอน 4 ปุ่ม";
       renderMidiSettings();
-      showToast("🦶 ก้าว 1/4: เหยียบปุ่ม [A] บน M-VAVE Chocolate Plus ได้เลย!");
+      showToast(`🦶 ก้าว 1/${count}: เหยียบปุ่ม [A] บน M-VAVE Chocolate Plus ได้เลย!`);
     };
-  }
+  };
+  bindWizBtn("btnMvaveQuickLearn4", 4);
+  bindWizBtn("btnMvaveQuickLearn6", 6);
 
   // Thumb bar 🦶 toggle
   const thumbPedalBtn = document.getElementById("btnThumbPedal");
@@ -708,8 +784,13 @@ function handleMidiInputMessage(port, event) {
   // Ignore Real-Time / Clock / Active Sensing (0xF1+)
   if (status >= 0xF0) return;
 
-  // Avoid flooding foot-pedal log with 200Hz Breath CC#2 / Expression CC#11 unless MIDI view is open
-  if (cmd === 0xB0 && (d1 === 2 || d1 === 11) && !S.learningAction) {
+  const isStrictlyAe20 = /(ae-20|aerophone|roland)/i.test(port.name || "");
+  const cfg = ensurePedalConfigShape();
+
+  // Avoid flooding foot-pedal log with 200Hz AE-20 Breath CC#2 / Expression CC#11 unless MIDI view is open,
+  // while NEVER blocking an external Expression Pedal using CC#11!
+  const isActiveExternalExpr = !isStrictlyAe20 && cmd === 0xB0 && (learningExprCc || (cfg.exprPedal.target !== "off" && d1 === cfg.exprPedal.cc));
+  if (!isActiveExternalExpr && cmd === 0xB0 && (d1 === 2 || d1 === 11) && !S.learningAction && singleSwitchLearnIdx < 0 && quickLearnStep < 0) {
     const midiViewEl = document.getElementById("view-midi");
     if (!midiViewEl || midiViewEl.classList.contains("hidden")) return;
   }
@@ -731,7 +812,6 @@ function handleMidiInputMessage(port, event) {
   }
 
   appendMidiLog(port.name || "MIDI In", logText);
-  const cfg = ensurePedalConfigShape();
 
   // 0. Expression Pedal CC Learn & Continuous Expression Routing (ignores AE-20 Breath CC#2)
   if (learningExprCc && msg.type === "cc" && msg.number !== 2) {
@@ -745,7 +825,6 @@ function handleMidiInputMessage(port, event) {
     return;
   }
 
-  const isStrictlyAe20 = /(ae-20|aerophone|roland)/i.test(port.name || "");
   if (!isStrictlyAe20 && msg.type === "cc" && msg.number === cfg.exprPedal.cc && cfg.exprPedal.target !== "off") {
     const pct = Math.round((msg.value / 127) * 100);
     const fill = document.getElementById("mvaveExprMeterFill");
@@ -764,27 +843,42 @@ function handleMidiInputMessage(port, event) {
     return;
   }
 
-  // 1. 4-Step Physical Footswitch Wizard ([A] -> [B] -> [C] -> [D])
-  if (quickLearnStep >= 0 && quickLearnStep < 4) {
+  // 1A. Single-Switch Individual Learn ([A]..[F])
+  if (singleSwitchLearnIdx >= 0 && singleSwitchLearnIdx < 6) {
+    if (msg.type === "cc" && cfg.ccTriggerMode === "high" && msg.value < 64) return;
+    const learnedIdx = singleSwitchLearnIdx;
+    cfg.pedalSwitchMaps[learnedIdx] = {
+      type: msg.type,
+      channel: msg.channel,
+      number: msg.number
+    };
+    singleSwitchLearnIdx = -1;
+    saveMidiConfig();
+    renderMidiSettings();
+    showToast(`✓ บันทึกปุ่ม [${PEDAL_LABELS[learnedIdx]}] → ${formatMappingLabel(cfg.pedalSwitchMaps[learnedIdx])} สำเร็จ!`);
+    return;
+  }
+
+  // 1B. 4-Step or 6-Step Physical Footswitch Wizard ([A] -> [B] -> [C] -> [D] [-> E -> F])
+  if (quickLearnStep >= 0 && quickLearnStep < quickLearnMax) {
     if (msg.type === "cc" && cfg.ccTriggerMode === "high" && msg.value < 64) return;
     cfg.pedalSwitchMaps[quickLearnStep] = {
       type: msg.type,
       channel: msg.channel,
       number: msg.number
     };
-    if (quickLearnStep < 3) {
+    if (quickLearnStep < quickLearnMax - 1) {
       quickLearnStep++;
       saveMidiConfig();
       renderMidiSettings();
-      showToast(`✓ ปุ่ม [${PEDAL_LABELS[quickLearnStep - 1]}] เสร็จ! • ก้าว ${quickLearnStep + 1}/4: เหยียบปุ่ม [${PEDAL_LABELS[quickLearnStep]}] ต่อเลย`);
+      showToast(`✓ ปุ่ม [${PEDAL_LABELS[quickLearnStep - 1]}] เสร็จ! • ก้าว ${quickLearnStep + 1}/${quickLearnMax}: เหยียบปุ่ม [${PEDAL_LABELS[quickLearnStep]}] ต่อเลย`);
       return;
     }
+    const doneCount = quickLearnMax;
     quickLearnStep = -1;
-    const wizBtn = document.getElementById("btnMvaveQuickLearn4");
-    if (wizBtn) wizBtn.textContent = "🎯 สอนปุ่มด่วน 4 ก้าว (เหยียบ A → B → C → D)";
     saveMidiConfig();
     renderMidiSettings();
-    showToast("🎉 สอนปุ่ม [A][B][C][D] สำเร็จ! สลับได้ครบทั้ง 4 โหมด Profile ทันที!");
+    showToast(`🎉 สอนปุ่มครบ ${doneCount} ปุ่มสำเร็จ! สลับใช้ได้ครบทั้ง 4 โหมด Profile ทันที!`);
     return;
   }
 
@@ -803,9 +897,9 @@ function handleMidiInputMessage(port, event) {
 
   const now = Date.now();
 
-  // 3. M-VAVE 4-Switch Physical Engine (Tap + Hold 8-Action + [C]+[D] Dual-Stomp Bank Cycle!)
+  // 3. M-VAVE 6-Switch Physical Engine (A, B, C, D + E [A+B] + F [C+D], 12 Tap/Hold Commands!)
   let handledByPedalBoard = false;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     const sw = cfg.pedalSwitchMaps[i];
     if (!sw) continue;
     if (sw.type !== msg.type || sw.number !== msg.number) continue;
@@ -821,7 +915,18 @@ function handleMidiInputMessage(port, event) {
     if (msg.type === "cc" && cfg.ccTriggerMode === "high") {
       if (msg.value >= 64) {
         switchLastDownTs[i] = now;
-        // Hands-free [C]+[D] Dual-Stomp (< 110ms) -> Cycle Stage Profile!
+        // Software Dual-Stomp fallback (< 110ms): [A]+[B] -> Slot E (4), [C]+[D] -> Slot F (5)
+        if ((i === 0 && now - switchLastDownTs[1] < 110) || (i === 1 && now - switchLastDownTs[0] < 110)) {
+          clearTimeout(switchHoldTimers[0]);
+          clearTimeout(switchHoldTimers[1]);
+          switchLastDownTs[0] = 0;
+          switchLastDownTs[1] = 0;
+          switchHoldFired[0] = true;
+          switchHoldFired[1] = true;
+          executeMappedAction(cfg.pedalSlots[4]);
+          flashPedalSlotUI(4, true);
+          break;
+        }
         if ((i === 2 && now - switchLastDownTs[3] < 110) || (i === 3 && now - switchLastDownTs[2] < 110)) {
           clearTimeout(switchHoldTimers[2]);
           clearTimeout(switchHoldTimers[3]);
@@ -829,7 +934,8 @@ function handleMidiInputMessage(port, event) {
           switchLastDownTs[3] = 0;
           switchHoldFired[2] = true;
           switchHoldFired[3] = true;
-          cyclePedalProfile();
+          executeMappedAction(cfg.pedalSlots[5]);
+          flashPedalSlotUI(5, true);
           break;
         }
 
@@ -889,10 +995,18 @@ function handleMidiInputMessage(port, event) {
     // Case B: Factory PC / Note / Any-value CC switch (no separate release packet)
     const prevDown = switchLastDownTs[i];
     switchLastDownTs[i] = now;
+    if ((i === 0 && now - switchLastDownTs[1] < 120) || (i === 1 && now - switchLastDownTs[0] < 120)) {
+      switchLastDownTs[0] = 0;
+      switchLastDownTs[1] = 0;
+      executeMappedAction(cfg.pedalSlots[4]);
+      flashPedalSlotUI(4, true);
+      break;
+    }
     if ((i === 2 && now - switchLastDownTs[3] < 120) || (i === 3 && now - switchLastDownTs[2] < 120)) {
       switchLastDownTs[2] = 0;
       switchLastDownTs[3] = 0;
-      cyclePedalProfile();
+      executeMappedAction(cfg.pedalSlots[5]);
+      flashPedalSlotUI(5, true);
       break;
     }
     const debounce = tapMeta.debounceMs ?? 180;
@@ -973,6 +1087,10 @@ function executeMappedAction(actionKey) {
     stepFavoriteSlot(-1);
   } else if (actionKey === "favNext") {
     stepFavoriteSlot(1);
+  } else if (actionKey === "nextProfile") {
+    cyclePedalProfile(1);
+  } else if (actionKey === "prevProfile") {
+    cyclePedalProfile(-1);
   } else if (actionKey === "tapTempoPedal") {
     handleTapTempo();
   } else if (actionKey === "nextSong") {

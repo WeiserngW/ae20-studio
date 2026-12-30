@@ -1195,15 +1195,16 @@
 
   <!-- VIEW 3: MIDI FOOT CONTROLLER MAPPING SETTINGS -->
   <section id="view-midi" class="hidden">
-    <!-- 🦶 M-VAVE CHOCOLATE PLUS VISUAL 4-BUTTON PEDALBOARD -->
+    <!-- 🦶 M-VAVE CHOCOLATE PLUS VISUAL 6-BUTTON PEDALBOARD (A-D + E [A+B] + F [C+D]) -->
     <div class="panel mvave-chassis" style="margin-bottom:18px;">
       <div class="mvave-head">
         <div>
-          <div class="mvave-brand">🦶 M-VAVE CHOCOLATE PLUS • PRO STAGE RIG (8 คำสั่งใน 4 ปุ่ม!)</div>
-          <div class="mvave-sub">สอนปุ่ม <strong>[A][B][C][D]</strong> แค่ครั้งเดียว แล้วสลับโหมดได้ครบ 4 สไตล์ • <strong>เหยียบ [C]+[D] พร้อมกัน</strong> เพื่อเปลี่ยนโหมดด้วยเท้าโดยไม่ต้องละมือจาก AE-20!</div>
+          <div class="mvave-brand">🦶 M-VAVE CHOCOLATE PLUS • FULL 6-SWITCH RIG (A–D + E [A+B] + F [C+D] = 12 คำสั่ง!)</div>
+          <div class="mvave-sub">ครบทุกปุ่มเหมือนสกรีนบนตัวเครื่องจริง! • <strong>[E] = เหยียบ A+B</strong> และ <strong>[F] = เหยียบ C+D</strong> (ทำงานได้ทั้งโหมดเหยียบคู่อัตโนมัติ และโหมดตั้งรหัสแยก E/F 6 ปุ่มจากแอป <em>CubeSuite</em> • กด 🎯 มุมขวาบนของแต่ละปุ่มเพื่อสอนแยกทีละปุ่มได้เลย)</div>
         </div>
         <div class="mvave-head-btns">
-          <button type="button" id="btnMvaveQuickLearn4" class="primary">🎯 สอนปุ่มด่วน 4 ก้าว (เหยียบ A → B → C → D)</button>
+          <button type="button" id="btnMvaveQuickLearn4">🎯 สอนด่วน 4 ปุ่ม (A→D)</button>
+          <button type="button" id="btnMvaveQuickLearn6" class="primary">🎯 สอนครบ 6 ปุ่ม (A→F)</button>
         </div>
       </div>
 
@@ -1217,6 +1218,9 @@
       </div>
 
       <div id="mvaveQuickLearnBanner" class="mvave-wiz-banner hidden"></div>
+      <!-- Top Dual-Combination Row: [E (A+B)] spanning A-B, [F (C+D)] spanning C-D -->
+      <div id="mvaveComboGrid" class="mvave-combo-grid"></div>
+      <!-- Main 4 Physical Switches Row: [A] [B] [C] [D] -->
       <div id="mvavePedalGrid" class="mvave-pedal-grid"></div>
 
       <!-- TRS Expression Pedal Router + CubeSuite Pro Tip -->
@@ -1230,12 +1234,12 @@
             <option value="reverb">🌊 Live Reverb Swell (ปาดหาง Reverb CC#91)</option>
             <option value="padvol">🎹 Ambient Pad Volume (เฟดเสียง Pad รองพื้น)</option>
           </select>
-          <span id="mvaveExprCcBadge" class="mvave-expr-cc">CC #25</span>
+          <span id="mvaveExprCcBadge" class="mvave-expr-cc">CC #11</span>
           <button type="button" id="btnMvaveLearnExpr" class="sampler-mini-btn">🎯 Learn CC</button>
           <div class="mvave-expr-meter"><div id="mvaveExprMeterFill" class="mvave-expr-fill"></div></div>
         </div>
-        <div class="mvave-tip-pill" title="ตั้งในแอป CubeSuite ครั้งเดียว จะปลดล็อกทั้งคำสั่ง แตะสั้น + เหยียบค้าง ครบ 8 คำสั่ง!">
-          💡 <strong>ทริกปลดล็อก 8 คำสั่งเต็มระบบ:</strong> ในแอป <em>CubeSuite</em> ตั้งโหมด <strong>Advanced Custom → Momentary CC (#20–#23: กดส่ง 127 / ปล่อยส่ง 0)</strong> แล้วกดสอนปุ่มด่วน 4 ก้าว! *(ถ้าไม่ตั้ง CubeSuite ก็ใช้โหมดโรงงาน PC 0–3 ได้ทันทีเหมือนกัน)*
+        <div class="mvave-tip-pill" title="ตั้งในแอป CubeSuite ครั้งเดียว จะปลดล็อกทั้ง 6 ปุ่ม A–F แตะสั้น + เหยียบค้าง ครบ 12 คำสั่ง!">
+          💡 <strong>ทริกตั้ง CubeSuite 6 ปุ่ม (12 คำสั่งไม่ลั่นชนกัน):</strong> ในแอป <em>CubeSuite</em> เลือกโหมด <strong>Advanced Custom Control (A–F)</strong> → ตั้ง <strong>A–D = Momentary CC #20–#23</strong> และ <strong>E (A+B) = CC #24, F (C+D) = CC #25</strong> (กดส่ง 127 / ปล่อยส่ง 0) แล้วกด <em>🎯 สอนครบ 6 ปุ่ม (A→F)</em> ได้เลย!
         </div>
       </div>
     </div>

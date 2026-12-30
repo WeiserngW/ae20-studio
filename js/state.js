@@ -90,26 +90,26 @@ const PEDAL_PROFILES = {
   allrounder: {
     id: "allrounder",
     name: "🎷 All-Rounder (ตัวหลักขึ้นเวที)",
-    tap:  ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "soloBoost"],
-    hold: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow"]
+    tap:  ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "soloBoost", "favPrev", "favNext"],
+    hold: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow", "toggleAmbientPad", "nextProfile"]
   },
   ewi_solo: {
     id: "ewi_solo",
     name: "🚀 EWI Virtuoso (โซโล่เทพ Brecker)",
-    tap:  ["freezeChord", "toggleRotator", "toggleSmartHarm", "soloBoost"],
-    hold: ["toggleAmbientPad", "sfxWindChimes", "favNext", "reverbThrow"]
+    tap:  ["freezeChord", "toggleRotator", "toggleSmartHarm", "soloBoost", "toggleAmbientPad", "favNext"],
+    hold: ["sfxWindChimesDown", "sfxWindChimes", "favPrev", "reverbThrow", "prevProfile", "nextProfile"]
   },
   handsfree_gig: {
     id: "handsfree_gig",
     name: "📋 Hands-Free Gig (เลื่อนเสียง/เพลง)",
-    tap:  ["favPrev", "favNext", "toggleSmartHarm", "comboBoostThrow"],
-    hold: ["prevSong", "nextSong", "sfxWindChimes", "tapTempoPedal"]
+    tap:  ["favPrev", "favNext", "toggleSmartHarm", "comboBoostThrow", "prevSong", "nextSong"],
+    hold: ["sfxTambourine", "sfxWindChimes", "freezeChord", "tapTempoPedal", "prevProfile", "nextProfile"]
   },
   party_show: {
     id: "party_show",
     name: "🎉 Party & Showman (เอนเตอร์เทน)",
-    tap:  ["sfxTambourine", "sfxWindChimes", "sfxAirhorn", "sfxRimshot"],
-    hold: ["sfxDrumRoll", "sfxCymbalSwell", "sfxCheer", "sfxApplause"]
+    tap:  ["sfxTambourine", "sfxWindChimes", "sfxAirhorn", "sfxRimshot", "favPrev", "favNext"],
+    hold: ["sfxDrumRoll", "sfxCymbalSwell", "sfxCheer", "sfxApplause", "panic", "nextProfile"]
   }
 };
 
@@ -125,12 +125,14 @@ const DEFAULT_MIDI_CONFIG = {
     { type: "pc", channel: 1, number: 0 },
     { type: "pc", channel: 1, number: 1 },
     { type: "pc", channel: 1, number: 2 },
-    { type: "pc", channel: 1, number: 3 }
+    { type: "pc", channel: 1, number: 3 },
+    { type: "cc", channel: 1, number: 24 },
+    { type: "cc", channel: 1, number: 25 }
   ],
-  pedalSlots: ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "soloBoost"],
-  pedalHoldSlots: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow"],
+  pedalSlots: ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "soloBoost", "favPrev", "favNext"],
+  pedalHoldSlots: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow", "toggleAmbientPad", "nextProfile"],
   exprPedal: {
-    cc: 25,
+    cc: 11,
     target: "off" // "off" | "morph" | "wah" | "reverb" | "padvol"
   },
   mappings: {
@@ -172,6 +174,8 @@ const MAPPING_ACTIONS = [
   { key: "comboBoostThrow", shortLabel: "🔥🌊 Boost + Rev", debounceMs: 80, momentary: true, title: "🔥🌊 Combo: Solo Boost + Reverb Throw (2-in-1)", desc: "แตะสั้น = Solo Boost / เหยียบค้าง = Reverb Throw (โหมด PC เปิดคู่พร้อมกัน)" },
   { key: "favPrev", shortLabel: "◀ Fav ก่อนหน้า", debounceMs: 180, title: "◀ เลื่อนช่อง Favorite ก่อนหน้า", desc: "เปลี่ยนไปยังช่องเสียงก่อนหน้าในหน้า Favorite ปัจจุบันทันที" },
   { key: "favNext", shortLabel: "▶ Fav ถัดไป", debounceMs: 180, title: "▶ เลื่อนช่อง Favorite ถัดไป", desc: "เปลี่ยนไปยังช่องเสียงถัดไปในหน้า Favorite ปัจจุบันทันที" },
+  { key: "nextProfile", shortLabel: "🔄 สลับโหมดแป้น", debounceMs: 220, title: "🔄 สลับโหมดแป้นเหยียบถัดไป (Cycle Profile)", desc: "วนสลับโหมดแป้นเหยียบ All-Rounder → EWI Virtuoso → Hands-Free → Party & Showman" },
+  { key: "prevProfile", shortLabel: "🔄 โหมดแป้นก่อน", debounceMs: 220, title: "🔄 ย้อนกลับโหมดแป้นเหยียบก่อนหน้า", desc: "ย้อนกลับไปยังโหมดโปรไฟล์แป้นเหยียบก่อนหน้า" },
   { key: "tapTempoPedal", shortLabel: "⏱ Tap BPM", instantTap: true, debounceMs: 120, title: "⏱ เหยียบ Tap Tempo (ซิงก์จังหวะสด)", desc: "เหยียบตามจังหวะกลองเพื่อตั้ง BPM และซิงก์ MIDI Clock Delay ของ AE-20" },
   { key: "nextSong", shortLabel: "▶ Next Song", debounceMs: 240, title: "Next Song / Section (ท่อน/เพลงถัดไป)", desc: "เลื่อนไปยังท่อนหรือเพลงถัดไปในเซ็ตลิสต์และส่ง PC เข้า AE-20 ทันที" },
   { key: "prevSong", shortLabel: "◀ Prev Song", debounceMs: 240, title: "Prev Song / Section (ท่อน/เพลงก่อนหน้า)", desc: "ย้อนกลับไปยังท่อนหรือเพลงก่อนหน้าและส่ง PC เข้า AE-20 ทันที" },
