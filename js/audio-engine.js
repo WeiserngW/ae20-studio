@@ -1366,4 +1366,35 @@ function toggleSmartHarmPedal() {
   return true;
 }
 
-export { apadSwellState, initAmbientPadSynth, initEwiProControls, initSmartHarmonizer, onEwiRotatorNote, onSmartHarmonizerNote, smartHarmState, toggleSmartHarmPedal, triggerApadKey, triggerStageSampleById };
+function toggleRotatorPedal() {
+  const rotBtn = document.getElementById("btnEwiRotator");
+  if (rotBtn && typeof rotBtn.onclick === "function") {
+    rotBtn.onclick();
+    return ewiProState.rotatorOn;
+  }
+  ewiProState.rotatorOn = !ewiProState.rotatorOn;
+  return ewiProState.rotatorOn;
+}
+
+async function toggleAmbientPadPedal() {
+  if (apadActiveKey) {
+    stopApad();
+    showToast("🎹 Ambient Pad → Fade Out");
+    return false;
+  }
+  const keyRoot = smartHarmState?.keyRoot ?? 0;
+  const keyObj = APAD_KEYS[keyRoot] || APAD_KEYS[0];
+  await triggerApadKey(keyObj);
+  return true;
+}
+
+function setAmbientPadVolumeNorm(norm01) {
+  const pct = Math.max(0, Math.min(100, Math.round(norm01 * 100)));
+  const volSl = document.getElementById("apadVolSlider");
+  if (volSl) volSl.value = String(pct);
+  if (apadMasterGain && apadCtx) {
+    apadMasterGain.gain.setTargetAtTime((pct / 100) * 0.85, apadCtx.currentTime, 0.04);
+  }
+}
+
+export { apadActiveKey, apadSwellState, ewiProState, initAmbientPadSynth, initEwiProControls, initSmartHarmonizer, onEwiRotatorNote, onSmartHarmonizerNote, setAmbientPadVolumeNorm, smartHarmState, toggleAmbientPadPedal, toggleEwiFreeze, toggleRotatorPedal, toggleSmartHarmPedal, triggerApadKey, triggerStageSampleById };

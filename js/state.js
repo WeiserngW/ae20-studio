@@ -86,18 +86,58 @@ const STORAGE_KEYS = {
   EXTRA_BTNS: "ae20_u05_extra_btns_v1"
 };
 
+const PEDAL_PROFILES = {
+  allrounder: {
+    id: "allrounder",
+    name: "🎷 All-Rounder (ตัวหลักขึ้นเวที)",
+    tap:  ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "soloBoost"],
+    hold: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow"]
+  },
+  ewi_solo: {
+    id: "ewi_solo",
+    name: "🚀 EWI Virtuoso (โซโล่เทพ Brecker)",
+    tap:  ["freezeChord", "toggleRotator", "toggleSmartHarm", "soloBoost"],
+    hold: ["toggleAmbientPad", "sfxWindChimes", "favNext", "reverbThrow"]
+  },
+  handsfree_gig: {
+    id: "handsfree_gig",
+    name: "📋 Hands-Free Gig (เลื่อนเสียง/เพลง)",
+    tap:  ["favPrev", "favNext", "toggleSmartHarm", "comboBoostThrow"],
+    hold: ["prevSong", "nextSong", "sfxWindChimes", "tapTempoPedal"]
+  },
+  party_show: {
+    id: "party_show",
+    name: "🎉 Party & Showman (เอนเตอร์เทน)",
+    tap:  ["sfxTambourine", "sfxWindChimes", "sfxAirhorn", "sfxRimshot"],
+    hold: ["sfxDrumRoll", "sfxCymbalSwell", "sfxCheer", "sfxApplause"]
+  }
+};
+
 const DEFAULT_MIDI_CONFIG = {
   inputId: "__ALL__",
   outChannel: 1,        // 1..16
   ccTriggerMode: "high", // "high" (val >= 64) | "any" (0..127)
   omniMode: true,
   userBankMidiMode: "official", // "official" (LSB 0..11, PC 0..49) | "linear" (LSB 0..4, PC 0..127)
-  pedalSlots: ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "comboBoostThrow"],
+  activePedalProfile: "allrounder",
+  showStagePedalStrip: true,
+  pedalSwitchMaps: [
+    { type: "pc", channel: 1, number: 0 },
+    { type: "pc", channel: 1, number: 1 },
+    { type: "pc", channel: 1, number: 2 },
+    { type: "pc", channel: 1, number: 3 }
+  ],
+  pedalSlots: ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "soloBoost"],
+  pedalHoldSlots: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow"],
+  exprPedal: {
+    cc: 25,
+    target: "off" // "off" | "morph" | "wah" | "reverb" | "padvol"
+  },
   mappings: {
-    sfxTambourine: { type: "pc", channel: 1, number: 0 },
-    sfxWindChimes: { type: "pc", channel: 1, number: 1 },
-    toggleSmartHarm: { type: "pc", channel: 1, number: 2 },
-    comboBoostThrow: { type: "pc", channel: 1, number: 3 },
+    sfxTambourine: null,
+    sfxWindChimes: null,
+    toggleSmartHarm: null,
+    comboBoostThrow: null,
     reverbThrow: null,
     soloBoost: null,
     sfxWindChimesDown: null,
@@ -113,21 +153,34 @@ const DEFAULT_MIDI_CONFIG = {
 };
 
 const MAPPING_ACTIONS = [
-  { key: "sfxTambourine", shortLabel: "🪇 Tambourine", debounceMs: 45, title: "🪇 เคาะเสียง Tambourine (เคาะจังหวะสด)", desc: "ยิงเสียง Tambourine อัดจริงออกลำโพง AE-20 ทันที (Debounce ไว 45ms เหยียบตามจังหวะ 2–4 ได้คมกริบ)" },
+  { key: "none", shortLabel: "— ไม่ตั้งค่า —", debounceMs: 0, title: "ไม่ตั้งค่า (ว่าง)", desc: "ไม่ส่งคำสั่งเมื่อกดค้าง" },
+  { key: "sfxTambourine", shortLabel: "🪇 Tambourine", instantTap: true, debounceMs: 45, title: "🪇 เคาะเสียง Tambourine (เคาะจังหวะสด)", desc: "ยิงเสียง Tambourine อัดจริงออกลำโพง AE-20 ทันทีตั้งแต่วินาทีที่แตะ (0ms เหยียบตามกลองได้คมกริบ)" },
   { key: "sfxWindChimes", shortLabel: "🔔 Chimes ↗", debounceMs: 140, title: "🔔 รูดเสียง Wind Chimes ↗ (รูดขึ้น)", desc: "ยิงเสียง Percussion Bar Chimes รูดขึ้น + Hall Reverb ออกลำโพง AE-20" },
   { key: "sfxWindChimesDown", shortLabel: "🔔 Chimes ↘", debounceMs: 140, title: "🔔 รูดเสียง Wind Chimes ↘ (รูดลง)", desc: "ยิงเสียง Percussion Bar Chimes รูดลง + Hall Reverb ออกลำโพง AE-20" },
-  { key: "toggleSmartHarm", shortLabel: "🎺 Smart 4-Voice", debounceMs: 220, title: "🎺 เปิด/ปิด Smart 4-Voice Harmonizer", desc: "เหยียบสลับเสียงเดี่ยว (Solo) ↔ ประสาน 4 เสียงอัจฉริยะตามคีย์เพลงล่าสุดทันที" },
-  { key: "reverbThrow", shortLabel: "🌊 Reverb Throw", debounceMs: 80, momentary: true, title: "🌊 Reverb Throw (สาดหาง Reverb)", desc: "โหมด CC Momentary: เหยียบค้าง = สาด Reverb (CC#91→115) ถอนเท้า = คืนค่าเดิม • โหมด PC/Toggle: เหยียบสลับเปิด/ปิด" },
-  { key: "soloBoost", shortLabel: "🔥 Solo Boost", debounceMs: 200, title: "🔥 เปิด/ปิด Solo Boost (ดันโซโล่พุ่ง)", desc: "เหยียบสลับดันความดังโซโล่ (CC#11 → 127) และคืนค่าเดิมเมื่อเหยียบซ้ำ" },
-  { key: "comboBoostThrow", shortLabel: "🔥🌊 Boost + Rev", debounceMs: 80, momentary: true, title: "🔥🌊 Combo: Solo Boost + Reverb Throw (2-in-1)", desc: "โหมด CC Momentary: แตะสั้น = สลับ Solo Boost / เหยียบค้าง = Reverb Throw • โหมด PC: สลับเปิด Solo Boost + Reverb โซโล่พร้อมกัน" },
-  { key: "nextSong", shortLabel: "▶ Next Song", debounceMs: 250, title: "Next Song / Section (ท่อน/เพลงถัดไป)", desc: "เลื่อนไปยังท่อนหรือเพลงถัดไปในเซ็ตลิสต์และส่ง PC เข้า AE-20 ทันที" },
-  { key: "prevSong", shortLabel: "◀ Prev Song", debounceMs: 250, title: "Prev Song / Section (ท่อน/เพลงก่อนหน้า)", desc: "ย้อนกลับไปยังท่อนหรือเพลงก่อนหน้าและส่ง PC เข้า AE-20 ทันที" },
-  { key: "panic", shortLabel: "🔇 Panic", debounceMs: 200, title: "Panic (หยุดเสียงค้างทั้งหมด)", desc: "ส่ง All Notes Off (CC#123) ทุก Channel เพื่อหยุดเสียงค้าง" },
-  { key: "resendPC", shortLabel: "🔄 Resend PC", debounceMs: 220, title: "Resend PC (ส่งคำสั่งเสียงซ้ำ)", desc: "ส่ง Bank Select + Program Change ของเพลงปัจจุบันซ้ำอีกครั้ง" },
-  { key: "chordSolo", shortLabel: "Solo", debounceMs: 200, title: "Chord: Solo (ปิดประสาน)", desc: "ปิด Part 2–4 เหลือเสียงเมโลดี้เดี่ยว" },
-  { key: "chordMaj", shortLabel: "Chord M", debounceMs: 200, title: "Chord: Major (M)", desc: "เปิดประสาน 4 เสียงคอร์ด Major สดทันที" },
-  { key: "chordMin", shortLabel: "Chord m", debounceMs: 200, title: "Chord: minor (m)", desc: "เปิดประสาน 4 เสียงคอร์ด minor สดทันที" },
-  { key: "chordDom7", shortLabel: "Chord 7", debounceMs: 200, title: "Chord: Dom7 (7)", desc: "เปิดประสาน 4 เสียงคอร์ด Dominant 7th สดทันที" }
+  { key: "sfxCymbalSwell", shortLabel: "🌊 Cymbal Swell", debounceMs: 180, title: "🌊 ฉาบม้วน Cymbal Swell", desc: "ยิงเสียงฉาบม้วนส่งเข้าท่อนฮุก / เปิดเพลงช้า" },
+  { key: "sfxAirhorn", shortLabel: "📢 Horn ปิ้วๆๆ", debounceMs: 140, title: "📢 DJ Airhorn ปิ้วๆๆ", desc: "ยิงเสียงแอร์ฮอร์น 3 จังหวะปลุกคนดูงานปาร์ตี้" },
+  { key: "sfxRimshot", shortLabel: "🥁 ตึ่งโป๊ะ!", debounceMs: 140, title: "🥁 ตึ่งโป๊ะ! (Ba-Dum-Tss)", desc: "ยิงเสียงกลองรับมุกบนเวที" },
+  { key: "sfxDrumRoll", shortLabel: "🪘 Drum Roll", debounceMs: 180, title: "🪘 รัวกลองสแนร์ (Drum Roll)", desc: "ยิงเสียงรัวกลองลุ้นรางวัล / เปิดตัว" },
+  { key: "sfxApplause", shortLabel: "👏 ปรบมือ", debounceMs: 180, title: "👏 เสียงปรบมือผู้ชม", desc: "ยิงเสียงปรบมือจบโซโล่ / เปิดตัว" },
+  { key: "sfxCheer", shortLabel: "🎉 เย่! Cheer", debounceMs: 180, title: "🎉 เสียงเฮเชียร์!", desc: "ยิงเสียงคนดูเฮเชียร์" },
+  { key: "toggleSmartHarm", shortLabel: "🎺 Smart 4-Voice", debounceMs: 200, title: "🎺 เปิด/ปิด Smart 4-Voice Harmonizer", desc: "เหยียบสลับเสียงเดี่ยว (Solo) ↔ ประสาน 4 เสียงอัจฉริยะตามคีย์เพลงล่าสุดทันที" },
+  { key: "freezeChord", shortLabel: "🔒 Freeze Chord", debounceMs: 180, title: "🔒 Freeze Chord / Gate Hold", desc: "ค้างคอร์ดหรือโน้ตเบสที่กำลังเป่าไว้เป็นฐาน (Drone) แล้วโซโล่ทับด้านบนได้เลย" },
+  { key: "toggleRotator", shortLabel: "🔄 MIDI Rotator", debounceMs: 200, title: "🔄 เปิด/ปิด Brecker MIDI Rotator", desc: "สลับโหมดเป่าทีละโน้ตแล้วหมุนซ้อนเป็นคอร์ด 4 เสียงอัตโนมัติ" },
+  { key: "toggleAmbientPad", shortLabel: "🎹 Ambient Pad", debounceMs: 200, title: "🎹 เปิด/ปิด Warm Ambient Pad", desc: "เปิดเสียง Pad นุ่มๆ รองพื้นตามคีย์เพลงปัจจุบัน (หรือ Fade Out เมื่อเหยียบซ้ำ)" },
+  { key: "reverbThrow", shortLabel: "🌊 Reverb Throw", debounceMs: 80, momentary: true, title: "🌊 Reverb Throw (สาดหาง Reverb)", desc: "โหมด CC Momentary: เหยียบค้าง = สาด Reverb (CC#91→115) ถอนเท้า = คืนค่าเดิม • โหมด PC: สลับเปิด/ปิด" },
+  { key: "soloBoost", shortLabel: "🔥 Solo Boost", debounceMs: 180, title: "🔥 เปิด/ปิด Solo Boost (ดันโซโล่พุ่ง)", desc: "เหยียบสลับดันความดังโซโล่ (CC#11 → 127) และคืนค่าเดิมเมื่อเหยียบซ้ำ" },
+  { key: "comboBoostThrow", shortLabel: "🔥🌊 Boost + Rev", debounceMs: 80, momentary: true, title: "🔥🌊 Combo: Solo Boost + Reverb Throw (2-in-1)", desc: "แตะสั้น = Solo Boost / เหยียบค้าง = Reverb Throw (โหมด PC เปิดคู่พร้อมกัน)" },
+  { key: "favPrev", shortLabel: "◀ Fav ก่อนหน้า", debounceMs: 180, title: "◀ เลื่อนช่อง Favorite ก่อนหน้า", desc: "เปลี่ยนไปยังช่องเสียงก่อนหน้าในหน้า Favorite ปัจจุบันทันที" },
+  { key: "favNext", shortLabel: "▶ Fav ถัดไป", debounceMs: 180, title: "▶ เลื่อนช่อง Favorite ถัดไป", desc: "เปลี่ยนไปยังช่องเสียงถัดไปในหน้า Favorite ปัจจุบันทันที" },
+  { key: "tapTempoPedal", shortLabel: "⏱ Tap BPM", instantTap: true, debounceMs: 120, title: "⏱ เหยียบ Tap Tempo (ซิงก์จังหวะสด)", desc: "เหยียบตามจังหวะกลองเพื่อตั้ง BPM และซิงก์ MIDI Clock Delay ของ AE-20" },
+  { key: "nextSong", shortLabel: "▶ Next Song", debounceMs: 240, title: "Next Song / Section (ท่อน/เพลงถัดไป)", desc: "เลื่อนไปยังท่อนหรือเพลงถัดไปในเซ็ตลิสต์และส่ง PC เข้า AE-20 ทันที" },
+  { key: "prevSong", shortLabel: "◀ Prev Song", debounceMs: 240, title: "Prev Song / Section (ท่อน/เพลงก่อนหน้า)", desc: "ย้อนกลับไปยังท่อนหรือเพลงก่อนหน้าและส่ง PC เข้า AE-20 ทันที" },
+  { key: "panic", shortLabel: "🔇 Panic", debounceMs: 180, title: "Panic (หยุดเสียงค้างทั้งหมด)", desc: "ส่ง All Notes Off (CC#123) ทุก Channel เพื่อหยุดเสียงค้าง" },
+  { key: "resendPC", shortLabel: "🔄 Resend PC", debounceMs: 200, title: "Resend PC (ส่งคำสั่งเสียงซ้ำ)", desc: "ส่ง Bank Select + Program Change ของเพลงปัจจุบันซ้ำอีกครั้ง" },
+  { key: "chordSolo", shortLabel: "Solo", debounceMs: 180, title: "Chord: Solo (ปิดประสาน)", desc: "ปิด Part 2–4 เหลือเสียงเมโลดี้เดี่ยว" },
+  { key: "chordMaj", shortLabel: "Chord M", debounceMs: 180, title: "Chord: Major (M)", desc: "เปิดประสาน 4 เสียงคอร์ด Major สดทันที" },
+  { key: "chordMin", shortLabel: "Chord m", debounceMs: 180, title: "Chord: minor (m)", desc: "เปิดประสาน 4 เสียงคอร์ด minor สดทันที" },
+  { key: "chordDom7", shortLabel: "Chord 7", debounceMs: 180, title: "Chord: Dom7 (7)", desc: "เปิดประสาน 4 เสียงคอร์ด Dominant 7th สดทันที" }
 ];
 
 // ============================================================================
@@ -368,4 +421,4 @@ function decorateSoundNameWithEmoji(name, meta = {}) {
   return `${getSoundEmoji(raw, meta)} ${raw}`;
 }
 
-export { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, MAPPING_ACTIONS, SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, decorateSoundNameWithEmoji, getActiveSetlist, getSoundEmoji, initPWA, lastTriggerTime, loadStudioState, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast };
+export { DEFAULT_MIDI_CONFIG, DEFAULT_SETLISTS, MAPPING_ACTIONS, PEDAL_PROFILES, SCENES_U05, STORAGE_KEYS, clampSceneIdx, clone, decorateSoundNameWithEmoji, getActiveSetlist, getSoundEmoji, initPWA, lastTriggerTime, loadStudioState, sanitizeExportObject, saveMidiConfig, saveStudioState, showToast };

@@ -3250,4 +3250,33 @@ function initAe20FingeringVisualizer() {
 }
 
 
-export { AE20_QUICK_TONES, FACTORY_PRESETS, calcUserSceneMidi, clampMidi7, customPatches, extraPerfBtns, favGroupView, findFactoryTone, fitFavoriteGridToViewport, getActiveFavPage, getPresetByCatAndNo, getUserSceneName, initAe20FingeringVisualizer, initAllScenesBrowser, initExtraPerfButtons, initFavGridAutoFitObserver, initFavorites, initMixerConsole, initSceneEditor, loadFavoritesState, onEditorAssignSysEx, onEditorCommonSysEx, onEditorPartRxSysEx, onEditorPartSysEx, populateUserNumDropdown, pushFullEditorToAe20, readFullSceneFromAe20, renderAe20FingeringNote, renderAllScenes, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderExtraPerfButtons, renderFavorites, renderLibrary, renderMixerConsole, renderPerformMixerDock, saveFavoritesState, saveUserSceneNames, scheduleAutoEditorSync, syncU05MidiMode, triggerExtraPerfButton, userSceneNames };
+function stepFavoriteSlot(delta = 1) {
+  const page = getActiveFavPage();
+  if (!page || !Array.isArray(page.slots)) return false;
+  const filled = [];
+  page.slots.forEach((slot, idx) => {
+    if (slot) filled.push({ slot, idx, padKey: `${page.id}:${idx}` });
+  });
+  if (!filled.length) return false;
+
+  let curPos = filled.findIndex((x) => x.padKey === activeFavSlotKey);
+  if (curPos === -1) curPos = delta >= 0 ? -1 : 0;
+  const nextPos = ((curPos + delta) % filled.length + filled.length) % filled.length;
+  const chosen = filled[nextPos];
+  const defKey = getDefaultTransposeForScene(chosen.slot.name);
+
+  activeFavSlotKey = chosen.padKey;
+  lastTriggeredFavKey = chosen.padKey;
+  sendProgramChange({
+    msb: chosen.slot.msb,
+    lsb: chosen.slot.lsb,
+    pc: chosen.slot.pc,
+    slotLabel: chosen.slot.slotLabel,
+    name: chosen.slot.name
+  });
+  renderFavorites();
+  showToast(`🦶 Favorite #${chosen.idx + 1} → ${chosen.slot.name} (Key ${defKey.key})`);
+  return true;
+}
+
+export { AE20_QUICK_TONES, FACTORY_PRESETS, calcUserSceneMidi, clampMidi7, customPatches, extraPerfBtns, favGroupView, findFactoryTone, fitFavoriteGridToViewport, getActiveFavPage, getPresetByCatAndNo, getUserSceneName, initAe20FingeringVisualizer, initAllScenesBrowser, initExtraPerfButtons, initFavGridAutoFitObserver, initFavorites, initMixerConsole, initSceneEditor, loadFavoritesState, onEditorAssignSysEx, onEditorCommonSysEx, onEditorPartRxSysEx, onEditorPartSysEx, populateUserNumDropdown, pushFullEditorToAe20, readFullSceneFromAe20, renderAe20FingeringNote, renderAllScenes, renderEditorCommonUI, renderEditorPartsUI, renderEditorS1S2UI, renderExtraPerfButtons, renderFavorites, renderLibrary, renderMixerConsole, renderPerformMixerDock, saveFavoritesState, saveUserSceneNames, scheduleAutoEditorSync, stepFavoriteSlot, syncU05MidiMode, triggerExtraPerfButton, userSceneNames };
