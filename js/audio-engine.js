@@ -19,6 +19,14 @@ let apadSwellGain = null;
 let apadFilter = null;
 let apadActiveVoice = null;
 let apadActiveKey = null;
+let externalSampleTrigger = null;
+
+async function triggerStageSampleById(sampleId) {
+  if (typeof externalSampleTrigger === "function") {
+    return await externalSampleTrigger(sampleId);
+  }
+  return false;
+}
 
 // Phase 2: Breath-Driven Pad Swell (CC#2) + Sync Pad Root with Live Chord Voicing
 const apadSwellState = {
@@ -932,6 +940,31 @@ function initAmbientPadSynth() {
     };
   }
 
+  // Expose module-level sample trigger for MIDI Foot Pedals (M-VAVE Chocolate Plus)
+  externalSampleTrigger = async (sampleId) => {
+    const allPads = [...PRESET_SAMPLES, ...customSamples];
+    const entry = allPads.find((s) => s.id === sampleId);
+    if (!entry) return false;
+    await triggerSamplePad(entry);
+    return true;
+  };
+
+  // Pre-warm Web Audio + Tambourine & Wind Chimes buffers on first user gesture so 1st foot-pedal stomp has 0ms lag
+  const prewarmPedalSamples = () => {
+    ensureSamplerAudio()
+      .then(() => {
+        const tamb = PRESET_SAMPLES.find((s) => s.id === "preset_tambourine");
+        const chime = PRESET_SAMPLES.find((s) => s.id === "preset_windchimes");
+        if (tamb) decodeSampleEntry(tamb).catch(() => {});
+        if (chime) decodeSampleEntry(chime).catch(() => {});
+      })
+      .catch(() => {});
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pointerdown", prewarmPedalSamples, { once: true });
+    window.addEventListener("keydown", prewarmPedalSamples, { once: true });
+  }
+
   // Render the 8 built-in preset pads immediately, then merge any saved custom samples from IndexedDB
   renderSamplerPads();
   loadCustomSamplesFromDb().then((rows) => {
@@ -963,6 +996,7 @@ const SHARM_KEY_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "
 
 const smartHarmState = {
   mode: "off",       // "off" | "close4" | "drop2" | "duet3" | "octstack" | "power5" | "quartal"
+  lastActiveMode: "close4",
   keyRoot: 0,        // 0=C .. 11=B
   scale: "major",    // "major" | "minor" | "dorian"
   lastSemis: [0, null, null, null]
@@ -1043,6 +1077,9 @@ function onSmartHarmonizerNote(midiNote) {
 }
 
 function setSmartHarmMode(modeId) {
+  if (modeId && modeId !== "off" && SHARM_MODES[modeId]) {
+    smartHarmState.lastActiveMode = modeId;
+  }
   smartHarmState.mode = modeId;
   const def = SHARM_MODES[modeId];
 
@@ -1317,4 +1354,16 @@ function initEwiProControls() {
   renderEwiProUI();
 }
 
-export { apadSwellState, initAmbientPadSynth, initEwiProControls, initSmartHarmonizer, onEwiRotatorNote, onSmartHarmonizerNote, triggerApadKey };
+function toggleSmartHarmPedal() {
+  if (smartHarmState.mode !== "off") {
+    setSmartHarmMode("off");
+    return false;
+  }
+  const nextMode = smartHarmState.lastActiveMode && SHARM_MODES[smartHarmState.lastActiveMode]
+    ? smartHarmState.lastActiveMode
+    : "close4";
+  setSmartHarmMode(nextMode);
+  return true;
+}
+
+export { apadSwellState, initAmbientPadSynth, initEwiProControls, initSmartHarmonizer, onEwiRotatorNote, onSmartHarmonizerNote, smartHarmState, toggleSmartHarmPedal, triggerApadKey, triggerStageSampleById };

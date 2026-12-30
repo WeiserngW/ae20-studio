@@ -92,7 +92,15 @@ const DEFAULT_MIDI_CONFIG = {
   ccTriggerMode: "high", // "high" (val >= 64) | "any" (0..127)
   omniMode: true,
   userBankMidiMode: "official", // "official" (LSB 0..11, PC 0..49) | "linear" (LSB 0..4, PC 0..127)
+  pedalSlots: ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "comboBoostThrow"],
   mappings: {
+    sfxTambourine: { type: "pc", channel: 1, number: 0 },
+    sfxWindChimes: { type: "pc", channel: 1, number: 1 },
+    toggleSmartHarm: { type: "pc", channel: 1, number: 2 },
+    comboBoostThrow: { type: "pc", channel: 1, number: 3 },
+    reverbThrow: null,
+    soloBoost: null,
+    sfxWindChimesDown: null,
     prevSong: { type: "cc", channel: 1, number: 102 },
     nextSong: { type: "cc", channel: 1, number: 103 },
     panic: null,
@@ -105,14 +113,21 @@ const DEFAULT_MIDI_CONFIG = {
 };
 
 const MAPPING_ACTIONS = [
-  { key: "nextSong", title: "Next Song (เพลงถัดไป)", desc: "เลื่อนไปยังเพลงถัดไปในเซ็ตลิสต์และส่ง PC เข้า AE-20 ทันที" },
-  { key: "prevSong", title: "Prev Song (เพลงก่อนหน้า)", desc: "ย้อนกลับไปยังเพลงก่อนหน้าและส่ง PC เข้า AE-20 ทันที" },
-  { key: "panic", title: "Panic (หยุดเสียงค้างทั้งหมด)", desc: "ส่ง All Notes Off (CC#123) ทุก Channel เพื่อหยุดเสียงค้าง" },
-  { key: "resendPC", title: "Resend PC (ส่งคำสั่งเสียงซ้ำ)", desc: "ส่ง Bank Select + Program Change ของเพลงปัจจุบันซ้ำอีกครั้ง" },
-  { key: "chordSolo", title: "Chord: Solo (ปิดประสาน)", desc: "ปิด Part 2–4 เหลือเสียงเมโลดี้เดี่ยว" },
-  { key: "chordMaj", title: "Chord: Major (M)", desc: "เปิดประสาน 4 เสียงคอร์ด Major สดทันที" },
-  { key: "chordMin", title: "Chord: minor (m)", desc: "เปิดประสาน 4 เสียงคอร์ด minor สดทันที" },
-  { key: "chordDom7", title: "Chord: Dom7 (7)", desc: "เปิดประสาน 4 เสียงคอร์ด Dominant 7th สดทันที" }
+  { key: "sfxTambourine", shortLabel: "🪇 Tambourine", debounceMs: 45, title: "🪇 เคาะเสียง Tambourine (เคาะจังหวะสด)", desc: "ยิงเสียง Tambourine อัดจริงออกลำโพง AE-20 ทันที (Debounce ไว 45ms เหยียบตามจังหวะ 2–4 ได้คมกริบ)" },
+  { key: "sfxWindChimes", shortLabel: "🔔 Chimes ↗", debounceMs: 140, title: "🔔 รูดเสียง Wind Chimes ↗ (รูดขึ้น)", desc: "ยิงเสียง Percussion Bar Chimes รูดขึ้น + Hall Reverb ออกลำโพง AE-20" },
+  { key: "sfxWindChimesDown", shortLabel: "🔔 Chimes ↘", debounceMs: 140, title: "🔔 รูดเสียง Wind Chimes ↘ (รูดลง)", desc: "ยิงเสียง Percussion Bar Chimes รูดลง + Hall Reverb ออกลำโพง AE-20" },
+  { key: "toggleSmartHarm", shortLabel: "🎺 Smart 4-Voice", debounceMs: 220, title: "🎺 เปิด/ปิด Smart 4-Voice Harmonizer", desc: "เหยียบสลับเสียงเดี่ยว (Solo) ↔ ประสาน 4 เสียงอัจฉริยะตามคีย์เพลงล่าสุดทันที" },
+  { key: "reverbThrow", shortLabel: "🌊 Reverb Throw", debounceMs: 80, momentary: true, title: "🌊 Reverb Throw (สาดหาง Reverb)", desc: "โหมด CC Momentary: เหยียบค้าง = สาด Reverb (CC#91→115) ถอนเท้า = คืนค่าเดิม • โหมด PC/Toggle: เหยียบสลับเปิด/ปิด" },
+  { key: "soloBoost", shortLabel: "🔥 Solo Boost", debounceMs: 200, title: "🔥 เปิด/ปิด Solo Boost (ดันโซโล่พุ่ง)", desc: "เหยียบสลับดันความดังโซโล่ (CC#11 → 127) และคืนค่าเดิมเมื่อเหยียบซ้ำ" },
+  { key: "comboBoostThrow", shortLabel: "🔥🌊 Boost + Rev", debounceMs: 80, momentary: true, title: "🔥🌊 Combo: Solo Boost + Reverb Throw (2-in-1)", desc: "โหมด CC Momentary: แตะสั้น = สลับ Solo Boost / เหยียบค้าง = Reverb Throw • โหมด PC: สลับเปิด Solo Boost + Reverb โซโล่พร้อมกัน" },
+  { key: "nextSong", shortLabel: "▶ Next Song", debounceMs: 250, title: "Next Song / Section (ท่อน/เพลงถัดไป)", desc: "เลื่อนไปยังท่อนหรือเพลงถัดไปในเซ็ตลิสต์และส่ง PC เข้า AE-20 ทันที" },
+  { key: "prevSong", shortLabel: "◀ Prev Song", debounceMs: 250, title: "Prev Song / Section (ท่อน/เพลงก่อนหน้า)", desc: "ย้อนกลับไปยังท่อนหรือเพลงก่อนหน้าและส่ง PC เข้า AE-20 ทันที" },
+  { key: "panic", shortLabel: "🔇 Panic", debounceMs: 200, title: "Panic (หยุดเสียงค้างทั้งหมด)", desc: "ส่ง All Notes Off (CC#123) ทุก Channel เพื่อหยุดเสียงค้าง" },
+  { key: "resendPC", shortLabel: "🔄 Resend PC", debounceMs: 220, title: "Resend PC (ส่งคำสั่งเสียงซ้ำ)", desc: "ส่ง Bank Select + Program Change ของเพลงปัจจุบันซ้ำอีกครั้ง" },
+  { key: "chordSolo", shortLabel: "Solo", debounceMs: 200, title: "Chord: Solo (ปิดประสาน)", desc: "ปิด Part 2–4 เหลือเสียงเมโลดี้เดี่ยว" },
+  { key: "chordMaj", shortLabel: "Chord M", debounceMs: 200, title: "Chord: Major (M)", desc: "เปิดประสาน 4 เสียงคอร์ด Major สดทันที" },
+  { key: "chordMin", shortLabel: "Chord m", debounceMs: 200, title: "Chord: minor (m)", desc: "เปิดประสาน 4 เสียงคอร์ด minor สดทันที" },
+  { key: "chordDom7", shortLabel: "Chord 7", debounceMs: 200, title: "Chord: Dom7 (7)", desc: "เปิดประสาน 4 เสียงคอร์ด Dominant 7th สดทันที" }
 ];
 
 // ============================================================================

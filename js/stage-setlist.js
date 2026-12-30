@@ -2928,6 +2928,8 @@ const liveSculptState = {
   yVal: 40,
   ccMemory: { 5: 0, 11: 100, 65: 0, 68: 0, 71: 64, 72: 64, 73: 64, 74: 64, 76: 64, 77: 64, 91: 40, 93: 20 },
   soloBoostOn: false,
+  reverbThrowOn: false,
+  comboLatchOn: false,
   preBoostExpr: 100,
   preThrowRev: 40,
   activeMacro: null
@@ -3235,4 +3237,64 @@ function initLiveSoundSculptor() {
   updateSculptXyVisual();
 }
 
-export { BITE_MODE_LABELS, BREATH_CURVE_LABELS, CHORD_VOICINGS, SCULPT_XY_PRESETS, STAGE_FIX_MACROS, SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyStageFixMacro, applyTranspose, bindEvents, breathBiteState, detectS1S2FromCc, editorSnapA, formatTransposeBadge, getSongSections, hudState, initChordVoicing, initEditorExtras, initFavQuickDock, initLiveSoundSculptor, initMidiClockOutUI, initMiniHud, initPreGigSelfTest, initProWorkstationFeatures, initStageThemeAndLock, initTransposeControls, liveSculptState, midiNumToName, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, populateSceneDropdown, renderBreathCurveSvg, renderMasterFxUI, renderMiniHud, renderSetlist, renderSuperNaturalPanel, renderTransposeUI, requestBreathBiteFromAe20, resolveSceneRef, runPreGigSelfTest, sendSculptCc, snapshotEditorA, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, updateBreathLiveDot, updateLiveBendDisplay, updateLiveNoteDisplay, updatePerformSpectrum };
+function setPedalReverbThrow(active, silent = false) {
+  const revBtn = document.getElementById("btnMomRevThrow");
+  if (active) {
+    if (!liveSculptState.reverbThrowOn) {
+      liveSculptState.preThrowRev = liveSculptState.ccMemory[91] ?? 40;
+    }
+    liveSculptState.reverbThrowOn = true;
+    sendSculptCc(91, 115);
+    if (revBtn) revBtn.classList.add("held");
+    if (!silent) showToast("🌊 Reverb Throw: ON (CC#91 → 115)");
+  } else {
+    if (liveSculptState.reverbThrowOn) {
+      liveSculptState.reverbThrowOn = false;
+      sendSculptCc(91, liveSculptState.preThrowRev);
+      if (!silent) showToast(`🌊 Reverb Throw: OFF (คืนค่า CC#91 = ${liveSculptState.preThrowRev})`);
+    }
+    if (revBtn) revBtn.classList.remove("held");
+  }
+  return liveSculptState.reverbThrowOn;
+}
+
+function togglePedalReverbThrow() {
+  return setPedalReverbThrow(!liveSculptState.reverbThrowOn, false);
+}
+
+function setPedalSoloBoost(active, silent = false) {
+  const boostBtn = document.getElementById("btnMomSoloBoost");
+  if (active) {
+    if (!liveSculptState.soloBoostOn) {
+      liveSculptState.preBoostExpr = liveSculptState.ccMemory[11] ?? 100;
+    }
+    liveSculptState.soloBoostOn = true;
+    sendSculptCc(11, 127);
+    if (!silent) showToast("🔥 Solo Boost: ON (CC#11 = 127)");
+  } else {
+    if (liveSculptState.soloBoostOn) {
+      liveSculptState.soloBoostOn = false;
+      sendSculptCc(11, liveSculptState.preBoostExpr);
+      if (!silent) showToast(`🔥 Solo Boost: OFF (คืนค่า CC#11 = ${liveSculptState.preBoostExpr})`);
+    }
+  }
+  if (boostBtn) {
+    boostBtn.classList.toggle("solo-boost-on", liveSculptState.soloBoostOn);
+    boostBtn.textContent = liveSculptState.soloBoostOn ? "🔥 Solo Boost: ON" : "🔥 Solo Boost";
+  }
+  return liveSculptState.soloBoostOn;
+}
+
+function togglePedalSoloBoost() {
+  return setPedalSoloBoost(!liveSculptState.soloBoostOn, false);
+}
+
+function togglePedalComboBoostThrow() {
+  const next = !(liveSculptState.soloBoostOn && liveSculptState.reverbThrowOn);
+  setPedalSoloBoost(next, true);
+  setPedalReverbThrow(next, true);
+  showToast(next ? "🔥🌊 Solo Boost + Reverb Throw: ON!" : "🔥🌊 Solo Boost + Reverb Throw: OFF (คืนค่าปกติ)");
+  return next;
+}
+
+export { BITE_MODE_LABELS, BREATH_CURVE_LABELS, CHORD_VOICINGS, SCULPT_XY_PRESETS, STAGE_FIX_MACROS, SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyStageFixMacro, applyTranspose, bindEvents, breathBiteState, detectS1S2FromCc, editorSnapA, formatTransposeBadge, getSongSections, hudState, initChordVoicing, initEditorExtras, initFavQuickDock, initLiveSoundSculptor, initMidiClockOutUI, initMiniHud, initPreGigSelfTest, initProWorkstationFeatures, initStageThemeAndLock, initTransposeControls, liveSculptState, midiNumToName, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, populateSceneDropdown, renderBreathCurveSvg, renderMasterFxUI, renderMiniHud, renderSetlist, renderSuperNaturalPanel, renderTransposeUI, requestBreathBiteFromAe20, resolveSceneRef, runPreGigSelfTest, sendSculptCc, setPedalReverbThrow, setPedalSoloBoost, snapshotEditorA, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, togglePedalComboBoostThrow, togglePedalReverbThrow, togglePedalSoloBoost, updateBreathLiveDot, updateLiveBendDisplay, updateLiveNoteDisplay, updatePerformSpectrum };

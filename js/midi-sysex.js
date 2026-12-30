@@ -1,9 +1,9 @@
 // AE-20 Live Stage & Studio Suite — Module: js/midi-sysex.js
 import { S, bus } from "./state.js";
-import { applyChordVoicing, applyTranspose, detectS1S2FromCc, getSongSections, hudState, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, renderMiniHud, renderTransposeUI, resolveSceneRef, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, updateLiveBendDisplay, updateLiveNoteDisplay } from "./stage-setlist.js";
+import { applyChordVoicing, applyTranspose, detectS1S2FromCc, getSongSections, hudState, liveSculptState, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, renderMiniHud, renderTransposeUI, resolveSceneRef, setPedalReverbThrow, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, togglePedalComboBoostThrow, togglePedalReverbThrow, togglePedalSoloBoost, updateLiveBendDisplay, updateLiveNoteDisplay } from "./stage-setlist.js";
 import { FACTORY_PRESETS, clampMidi7, getActiveFavPage, onEditorAssignSysEx, onEditorCommonSysEx, onEditorPartRxSysEx, onEditorPartSysEx, populateUserNumDropdown, renderAllScenes, renderEditorPartsUI, renderFavorites, saveFavoritesState, saveUserSceneNames, scheduleAutoEditorSync, userSceneNames } from "./library-editor.js";
 import { MAPPING_ACTIONS, getActiveSetlist, lastTriggerTime, saveMidiConfig, showToast } from "./state.js";
-import { onEwiRotatorNote, onSmartHarmonizerNote } from "./audio-engine.js";
+import { onEwiRotatorNote, onSmartHarmonizerNote, smartHarmState, toggleSmartHarmPedal, triggerStageSampleById } from "./audio-engine.js";
 // ============================================================================
 // MIDI Output (AE-20 Control)
 // ============================================================================
@@ -97,14 +97,162 @@ function formatMappingLabel(m) {
   return "ไม่ทราบค่า";
 }
 
+// M-VAVE Chocolate Plus 4-Button Pedalboard State & Quick Learn Wizard
+const PEDAL_LABELS = ["A", "B", "C", "D"];
+let quickLearnStep = -1; // -1 = inactive, 0..3 = learning [A]..[D]
+const comboHoldTimers = {};
+const comboHeldTriggered = {};
+
+function getPedalSlotsConfig() {
+  if (!Array.isArray(S.midiConfig.pedalSlots) || S.midiConfig.pedalSlots.length !== 4) {
+    S.midiConfig.pedalSlots = ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "comboBoostThrow"];
+  }
+  return S.midiConfig.pedalSlots;
+}
+
+function flashPedalSlotUI(actionKey, activePulse = true) {
+  document.querySelectorAll(`.mvave-footswitch[data-act="${actionKey}"]`).forEach((el) => {
+    if (activePulse) {
+      el.classList.add("stomped");
+      setTimeout(() => el.classList.remove("stomped"), 220);
+    }
+  });
+  syncMvavePedalLeds();
+}
+
+function syncMvavePedalLeds() {
+  document.querySelectorAll(".mvave-footswitch").forEach((el) => {
+    const act = el.dataset.act;
+    let latched = false;
+    if (act === "toggleSmartHarm") latched = smartHarmState?.mode && smartHarmState.mode !== "off";
+    else if (act === "reverbThrow") latched = !!liveSculptState?.reverbThrowOn;
+    else if (act === "soloBoost") latched = !!liveSculptState?.soloBoostOn;
+    else if (act === "comboBoostThrow") latched = !!(liveSculptState?.soloBoostOn || liveSculptState?.reverbThrowOn);
+    el.classList.toggle("latched-on", latched);
+  });
+}
+
+function renderMvavePedalboard() {
+  const grid = document.getElementById("mvavePedalGrid");
+  const wizBanner = document.getElementById("mvaveQuickLearnBanner");
+  if (!grid) return;
+
+  const slots = getPedalSlotsConfig();
+  if (wizBanner) {
+    if (quickLearnStep >= 0 && quickLearnStep < 4) {
+      const actKey = slots[quickLearnStep];
+      const actObj = MAPPING_ACTIONS.find((a) => a.key === actKey);
+      wizBanner.classList.remove("hidden");
+      wizBanner.textContent = `🦶 ก้าวที่ ${quickLearnStep + 1}/4: เหยียบปุ่ม [${PEDAL_LABELS[quickLearnStep]}] บน M-VAVE ตอนนี้เลย → เพื่อผูกกับ "${actObj ? actObj.shortLabel || actObj.title : actKey}"`;
+    } else {
+      wizBanner.classList.add("hidden");
+    }
+  }
+
+  grid.innerHTML = "";
+  slots.forEach((actKey, idx) => {
+    const actObj = MAPPING_ACTIONS.find((a) => a.key === actKey) || MAPPING_ACTIONS[0];
+    const mapObj = S.midiConfig.mappings[actObj.key];
+    const isWizStep = quickLearnStep === idx;
+
+    const col = document.createElement("div");
+    col.className = "mvave-switch-col";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mvave-footswitch" + (isWizStep ? " learning" : "");
+    btn.dataset.act = actObj.key;
+    btn.title = "แตะเพื่อทดสอบเสียง/คำสั่งนี้ หรือเหยียบที่แป้นจริง";
+    btn.innerHTML = `
+      <span class="mvave-led"></span>
+      <span class="mvave-letter">[${PEDAL_LABELS[idx]}]</span>
+      <strong class="mvave-act-name">${actObj.shortLabel || actObj.title}</strong>
+      <span class="mvave-midi-tag">${isWizStep ? "รอเหยียบ..." : formatMappingLabel(mapObj)}</span>
+    `;
+    btn.onclick = () => {
+      executeMappedAction(actObj.key);
+      flashPedalSlotUI(actObj.key, true);
+    };
+
+    const sel = document.createElement("select");
+    sel.className = "mvave-slot-select";
+    sel.setAttribute("aria-label", `เลือกคำสั่งปุ่ม ${PEDAL_LABELS[idx]}`);
+    MAPPING_ACTIONS.forEach((a) => {
+      const o = document.createElement("option");
+      o.value = a.key;
+      o.textContent = a.shortLabel || a.title;
+      if (a.key === actObj.key) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.onchange = (e) => {
+      const prevKey = slots[idx];
+      const nextKey = e.target.value;
+      const prevMap = S.midiConfig.mappings[prevKey];
+      slots[idx] = nextKey;
+      // Carry the physical pedal button's MIDI code over to the newly chosen action!
+      if (prevMap && !S.midiConfig.mappings[nextKey]) {
+        S.midiConfig.mappings[nextKey] = { ...prevMap };
+      }
+      saveMidiConfig();
+      renderMidiSettings();
+    };
+
+    col.append(btn, sel);
+    grid.appendChild(col);
+  });
+
+  syncMvavePedalLeds();
+
+  // Wire preset & quick-learn buttons once
+  const presetBtn = document.getElementById("btnMvaveApplyPreset");
+  if (presetBtn && !presetBtn.dataset.bound) {
+    presetBtn.dataset.bound = "1";
+    presetBtn.onclick = () => {
+      S.midiConfig.pedalSlots = ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "comboBoostThrow"];
+      S.midiConfig.mappings.sfxTambourine = { type: "pc", channel: 1, number: 0 };
+      S.midiConfig.mappings.sfxWindChimes = { type: "pc", channel: 1, number: 1 };
+      S.midiConfig.mappings.toggleSmartHarm = { type: "pc", channel: 1, number: 2 };
+      S.midiConfig.mappings.comboBoostThrow = { type: "pc", channel: 1, number: 3 };
+      quickLearnStep = -1;
+      S.learningAction = null;
+      saveMidiConfig();
+      renderMidiSettings();
+      showToast("🦶 ตั้งค่า M-VAVE Chocolate Plus ([A] Tambourine • [B] Chimes • [C] 4-Voice • [D] Boost+Reverb) พร้อมใช้ทันที!");
+    };
+  }
+
+  const wizBtn = document.getElementById("btnMvaveQuickLearn4");
+  if (wizBtn && !wizBtn.dataset.bound) {
+    wizBtn.dataset.bound = "1";
+    wizBtn.onclick = async () => {
+      if (!S.midiAccess) await initMIDI();
+      if (quickLearnStep >= 0) {
+        quickLearnStep = -1;
+        S.learningAction = null;
+        wizBtn.textContent = "🎯 สอนปุ่มด่วน 4 ก้าว (เหยียบ A → B → C → D)";
+        renderMidiSettings();
+        return;
+      }
+      quickLearnStep = 0;
+      S.learningAction = getPedalSlotsConfig()[0];
+      wizBtn.textContent = "✕ ยกเลิกโหมดสอน 4 ปุ่ม";
+      renderMidiSettings();
+      showToast("🦶 ก้าว 1/4: เหยียบปุ่ม [A] บน M-VAVE Chocolate Plus ได้เลย!");
+    };
+  }
+}
+
 function renderStagePedalSummary() {
   const box = document.getElementById("stagePedalSummary");
   if (!box) return;
-  const items = [
-    { label: "PREV", m: S.midiConfig.mappings.prevSong },
-    { label: "NEXT", m: S.midiConfig.mappings.nextSong },
-    { label: "PANIC", m: S.midiConfig.mappings.panic }
-  ];
+  const slots = getPedalSlotsConfig();
+  const items = slots.map((actKey, i) => {
+    const act = MAPPING_ACTIONS.find((a) => a.key === actKey);
+    return {
+      label: `[${PEDAL_LABELS[i]}] ${act ? (act.shortLabel || act.title) : actKey}`,
+      m: S.midiConfig.mappings[actKey]
+    };
+  });
   box.innerHTML = items
     .map((x) => `<span class="pedal-chip"><strong>${x.label}:</strong> ${formatMappingLabel(x.m)}</span>`)
     .join("");
@@ -178,6 +326,7 @@ function renderMidiSettings() {
   });
 
   renderStagePedalSummary();
+  renderMvavePedalboard();
 }
 
 function startMidiLearn(actionKey) {
@@ -417,7 +566,7 @@ function handleMidiInputMessage(port, event) {
 
   appendMidiLog(port.name || "MIDI In", logText);
 
-  // If MIDI Learn is active, capture this message!
+  // If MIDI Learn (or 4-step M-VAVE Quick Learn Wizard) is active, capture this message!
   if (S.learningAction) {
     // For CC in "high" mode, ignore release value 0 so pressing & releasing doesn't confuse
     if (msg.type === "cc" && S.midiConfig.ccTriggerMode === "high" && msg.value < 64) {
@@ -425,20 +574,46 @@ function handleMidiInputMessage(port, event) {
     }
 
     const actKey = S.learningAction;
+    // Clear duplicate mapping on other pedal slots if user assigns the same physical button
+    if (quickLearnStep >= 0) {
+      for (const k of getPedalSlotsConfig()) {
+        const ex = S.midiConfig.mappings[k];
+        if (ex && ex.type === msg.type && ex.number === msg.number && (S.midiConfig.omniMode || ex.channel === msg.channel)) {
+          S.midiConfig.mappings[k] = null;
+        }
+      }
+    }
     S.midiConfig.mappings[actKey] = {
       type: msg.type,
       channel: msg.channel,
       number: msg.number
     };
+
+    const act = MAPPING_ACTIONS.find((a) => a.key === actKey);
+    if (quickLearnStep >= 0 && quickLearnStep < 3) {
+      quickLearnStep++;
+      const nextKey = getPedalSlotsConfig()[quickLearnStep];
+      S.learningAction = nextKey;
+      saveMidiConfig();
+      renderMidiSettings();
+      showToast(`✓ ปุ่ม [${PEDAL_LABELS[quickLearnStep - 1]}] เสร็จ! • ก้าว ${quickLearnStep + 1}/4: เหยียบปุ่ม [${PEDAL_LABELS[quickLearnStep]}] ต่อเลย`);
+      return;
+    }
+
+    const finishedWiz = quickLearnStep === 3;
+    quickLearnStep = -1;
     S.learningAction = null;
+    const wizBtn = document.getElementById("btnMvaveQuickLearn4");
+    if (wizBtn) wizBtn.textContent = "🎯 สอนปุ่มด่วน 4 ก้าว (เหยียบ A → B → C → D)";
     saveMidiConfig();
     renderMidiSettings();
-    const act = MAPPING_ACTIONS.find((a) => a.key === actKey);
-    showToast(`บันทึก ${act.title} → ${formatMappingLabel(S.midiConfig.mappings[actKey])}`);
+    showToast(finishedWiz
+      ? "🎉 ตั้งค่า M-VAVE ครบทั้ง 4 ปุ่ม [A][B][C][D] เรียบร้อย พร้อมลุยบนเวที!"
+      : `บันทึก ${act ? act.title : actKey} → ${formatMappingLabel(S.midiConfig.mappings[actKey])}`);
     return;
   }
 
-  // Otherwise check mapped actions
+  // Otherwise check mapped actions (with Momentary CC press/release & per-action fast percussion debounce!)
   const now = Date.now();
   for (const act of MAPPING_ACTIONS) {
     const m = S.midiConfig.mappings[act.key];
@@ -446,22 +621,68 @@ function handleMidiInputMessage(port, event) {
     if (m.type !== msg.type || m.number !== msg.number) continue;
     if (!S.midiConfig.omniMode && m.channel !== msg.channel) continue;
 
-    // CC threshold check
+    // Special Momentary CC handling (press >= 64, release < 64) when ccTriggerMode === "high"
+    if (msg.type === "cc" && S.midiConfig.ccTriggerMode === "high" && act.momentary) {
+      if (act.key === "reverbThrow") {
+        setPedalReverbThrow(msg.value >= 64, false);
+        flashPedalSlotUI(act.key, msg.value >= 64);
+        continue;
+      }
+      if (act.key === "comboBoostThrow") {
+        if (msg.value >= 64) {
+          clearTimeout(comboHoldTimers[act.key]);
+          comboHeldTriggered[act.key] = false;
+          comboHoldTimers[act.key] = setTimeout(() => {
+            comboHeldTriggered[act.key] = true;
+            setPedalReverbThrow(true, false);
+            flashPedalSlotUI(act.key, true);
+          }, 320);
+        } else {
+          clearTimeout(comboHoldTimers[act.key]);
+          if (comboHeldTriggered[act.key]) {
+            comboHeldTriggered[act.key] = false;
+            setPedalReverbThrow(false, false);
+          } else {
+            togglePedalSoloBoost();
+          }
+          flashPedalSlotUI(act.key, false);
+        }
+        continue;
+      }
+    }
+
+    // Standard CC threshold check
     if (msg.type === "cc" && S.midiConfig.ccTriggerMode === "high" && msg.value < 64) {
       continue;
     }
 
-    // 250ms debounce to prevent double-trigger from foot switches
-    if (now - (lastTriggerTime[act.key] || 0) < 250) continue;
+    // Per-action debounce (45ms for Tambourine drumming, ~200-250ms for scene/song switches)
+    const debounce = act.debounceMs ?? 250;
+    if (now - (lastTriggerTime[act.key] || 0) < debounce) continue;
     lastTriggerTime[act.key] = now;
 
     executeMappedAction(act.key);
+    flashPedalSlotUI(act.key, true);
   }
 }
 
 function executeMappedAction(actionKey) {
   const songs = getActiveSetlist().songs;
-  if (actionKey === "nextSong") {
+  if (actionKey === "sfxTambourine") {
+    triggerStageSampleById("preset_tambourine");
+  } else if (actionKey === "sfxWindChimes") {
+    triggerStageSampleById("preset_windchimes");
+  } else if (actionKey === "sfxWindChimesDown") {
+    triggerStageSampleById("preset_windchimes_down");
+  } else if (actionKey === "toggleSmartHarm") {
+    toggleSmartHarmPedal();
+  } else if (actionKey === "reverbThrow") {
+    togglePedalReverbThrow();
+  } else if (actionKey === "soloBoost") {
+    togglePedalSoloBoost();
+  } else if (actionKey === "comboBoostThrow") {
+    togglePedalComboBoostThrow();
+  } else if (actionKey === "nextSong") {
     stepNext();
   } else if (actionKey === "prevSong") {
     stepPrev();
@@ -1199,4 +1420,4 @@ function setMidiClockBpm(bpm) {
   }
 }
 
-export { captureLiveAe20ToFavorite, enableAe20LiveSync, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, initMIDI, liveAe20State, midiClockState, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, sleepMs, startAe20BatteryWatchdog, startMidiClockOut, stopMidiClockOut, sysexEnabled, updateBreathTelemetry, updateOut };
+export { captureLiveAe20ToFavorite, enableAe20LiveSync, executeMappedAction, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, handleMidiInputMessage, initMIDI, liveAe20State, midiClockState, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, sleepMs, startAe20BatteryWatchdog, startMidiClockOut, stopMidiClockOut, sysexEnabled, updateBreathTelemetry, updateOut };
