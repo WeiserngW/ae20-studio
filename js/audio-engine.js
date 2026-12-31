@@ -120,6 +120,7 @@ function updateApadUI() {
   document.querySelectorAll(".apad-key-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.pkey === apadActiveKey);
   });
+  bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
 }
 
 async function triggerApadKey(keyObj, opts = {}) {
@@ -1141,6 +1142,7 @@ function updateSmartHarmUI() {
     else if (def.type === "fixed") thumbBtn.textContent = `⚡ ${def.label.split(" ")[0]}`;
     else thumbBtn.textContent = `🎺 ${keyName} ${smartHarmState.scale === "minor" ? "m" : smartHarmState.scale === "dorian" ? "Dor" : "Maj"}`;
   }
+  bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
 }
 
 function initSmartHarmonizer() {
@@ -1258,6 +1260,7 @@ function renderEwiProUI() {
       ? `🔒 FROZEN (${ewiProState.frozenNotes.map((n) => midiNumToName(n)).join("+") || "HOLD"})`
       : "🔒 Freeze Chord";
   }
+  bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
 }
 
 function onEwiRotatorNote(midiNote, velocity) {

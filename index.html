@@ -385,7 +385,7 @@
 
     <!-- Sub-view A: Editable Favorite Pads -->
     <div id="subview-favorites">
-      <!-- CONCERT HERO BAR (Visible ONLY in Fullscreen Perform Mode: Active Scene + Live Spectrum + Exit) -->
+      <!-- CONCERT HERO BAR (Visible ONLY in Fullscreen Perform Mode: Active Scene + Live M-VAVE Status + Spectrum + Exit) -->
       <div id="performHeroBar" class="perform-hero-bar">
         <div class="perf-hero-left">
           <span id="perfHeroDot" class="perf-hero-dot"></span>
@@ -395,6 +395,8 @@
               <span id="perfHeroKey" class="perf-hero-key">Key C</span>
               <span id="perfHeroNote" class="perf-hero-note">--</span>
             </div>
+            <!-- Live M-VAVE Active States & Last Foot Stomp Feed -->
+            <div id="perfHeroPedalStatus" class="perf-pedal-status-row" aria-label="สถานะแป้นเหยียบ M-VAVE สด"></div>
           </div>
         </div>
 
@@ -440,6 +442,7 @@
             <button type="button" class="iph-s-btn" id="btnIphS2">S2</button>
           </div>
         </div>
+        <div id="iphPedalStatusRow" class="perf-pedal-status-row iph-pedal-status-row" aria-label="สถานะเอฟเฟกต์แป้นเหยียบสด"></div>
       </div>
 
       <!-- Quick Stage Performance Dock (Key / Octave / S1-S2 / FX / Chord right on Favorite page) -->
@@ -668,13 +671,18 @@
         <div class="sampler-pads-grid" id="samplerPadsGrid"></div>
       </div>
 
-      <!-- 🦶 ON-STAGE MINI PEDALBOARD HUD STRIP (See [A][B][C][D] + Switch 4 Profiles Live on Stage!) -->
-      <div id="stagePedalMiniStrip" class="stage-pedal-mini-strip" aria-label="แถบสถานะแป้นเหยียบ M-VAVE บนเวที">
-        <div class="sp-mini-left">
-          <span class="sp-mini-icon" title="เหยียบ [C]+[D] พร้อมกันบนแป้นเพื่อสลับโหมดด้วยเท้าได้ทันที!">🦶</span>
-          <select id="stagePedalProfileSel" class="sp-mini-prof-sel" aria-label="เลือกโหมดแป้นเหยียบ"></select>
+      <!-- 🦶 ON-STAGE ERGONOMIC 2-ZONE PEDALBOARD DOCK (Spatial Left [A,B+E] / Right [C,D+F] + Live ON/OFF LEDs) -->
+      <div id="stagePedalMiniStrip" class="stage-pedal-mini-strip" aria-label="แผงสถานะแป้นเหยียบ M-VAVE บนเวที">
+        <div class="sp-mini-header">
+          <div class="sp-mini-left">
+            <span class="sp-mini-icon" aria-hidden="true">🦶</span>
+            <label for="stagePedalProfileSel" class="visually-hidden">โหมดโปรไฟล์แป้นเหยียบ</label>
+            <select id="stagePedalProfileSel" class="sp-mini-prof-sel"></select>
+          </div>
+          <div id="stageLastStompPill" class="sp-last-stomp-pill" aria-live="off">🦶 พร้อมเหยียบ (ซ้าย: จังหวะ/FX • ขวา: ประสาน/โซโล่)</div>
+          <div id="stageActiveFxPills" class="sp-active-fx-pills"></div>
         </div>
-        <div id="stagePedalMiniCells" class="sp-mini-cells"></div>
+        <div id="stagePedalMiniCells" class="sp-mini-zones"></div>
       </div>
 
       <!-- BOTTOM THUMB CONTROL BAR (Fitts's Law & Thumb Zone: 44px Key / S1-S2 / Pad / Tools Drawer) -->
@@ -1218,10 +1226,27 @@
       </div>
 
       <div id="mvaveQuickLearnBanner" class="mvave-wiz-banner hidden"></div>
-      <!-- Top Dual-Combination Row: [E (A+B)] spanning A-B, [F (C+D)] spanning C-D -->
-      <div id="mvaveComboGrid" class="mvave-combo-grid"></div>
-      <!-- Main 4 Physical Switches Row: [A] [B] [C] [D] -->
-      <div id="mvavePedalGrid" class="mvave-pedal-grid"></div>
+      <!-- Ergonomic Principle Guide Strip -->
+      <div class="mvave-ergo-guide">
+        <span>🎯 <strong>หลักการจัดวางตามสรีระเท้า (Ergonomic Zones):</strong></span>
+        <span class="ergo-chip left">ซีกซ้าย <strong>[A ขอบซ้าย]</strong> เคาะจังหวะ 0ms + <strong>[B]</strong> เสียงเชื่อมท่อน + <strong>[E=A+B]</strong> ย้อนเสียง ◀</span>
+        <span class="ergo-chip right">ซีกขวา <strong>[C]</strong> เปิด/ปิดประสาน + <strong>[D ขอบขวา]</strong> บูสต์โซโล่ไม่พลาดเป้า + <strong>[F=C+D]</strong> ถัดไป ▶</span>
+      </div>
+      <!-- Spatial 2-Zone Chassis: Left Zone (E above A-B) | Right Zone (F above C-D) -->
+      <div class="mvave-spatial-zones">
+        <div class="mvave-zone-card zone-left">
+          <div class="mvave-zone-hdr">◀ ซีกเท้าซ้าย: จังหวะ &amp; บรรยากาศ (Rhythm / FX)</div>
+          <div id="mvaveComboLeft" class="mvave-zone-combo"></div>
+          <div id="mvavePairLeft" class="mvave-zone-pair"></div>
+        </div>
+        <div class="mvave-zone-card zone-right">
+          <div class="mvave-zone-hdr">ซีกเท้าขวา: ประสาน &amp; พลังโซโล่ (Harmony / Solo) ▶</div>
+          <div id="mvaveComboRight" class="mvave-zone-combo"></div>
+          <div id="mvavePairRight" class="mvave-zone-pair"></div>
+        </div>
+      </div>
+      <div id="mvaveComboGrid" class="hidden"></div>
+      <div id="mvavePedalGrid" class="hidden"></div>
 
       <!-- TRS Expression Pedal Router + CubeSuite Pro Tip -->
       <div class="mvave-expr-bar">

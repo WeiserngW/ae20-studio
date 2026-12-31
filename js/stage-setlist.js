@@ -3199,10 +3199,14 @@ function initLiveSoundSculptor() {
     "btnMomRevThrow",
     () => {
       liveSculptState.preThrowRev = liveSculptState.ccMemory[91] ?? 40;
+      liveSculptState.reverbThrowOn = true;
       sendSculptCc(91, 115);
+      bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
     },
     () => {
+      liveSculptState.reverbThrowOn = false;
       sendSculptCc(91, liveSculptState.preThrowRev);
+      bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
     }
   );
   bindMomentary(
@@ -3231,6 +3235,7 @@ function initLiveSoundSculptor() {
       }
       boostBtn.classList.toggle("solo-boost-on", liveSculptState.soloBoostOn);
       boostBtn.textContent = liveSculptState.soloBoostOn ? "🔥 Solo Boost: ON" : "🔥 Solo Boost";
+      bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
     };
   }
 
@@ -3255,6 +3260,7 @@ function setPedalReverbThrow(active, silent = false) {
     }
     if (revBtn) revBtn.classList.remove("held");
   }
+  bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
   return liveSculptState.reverbThrowOn;
 }
 
@@ -3282,6 +3288,7 @@ function setPedalSoloBoost(active, silent = false) {
     boostBtn.classList.toggle("solo-boost-on", liveSculptState.soloBoostOn);
     boostBtn.textContent = liveSculptState.soloBoostOn ? "🔥 Solo Boost: ON" : "🔥 Solo Boost";
   }
+  bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
   return liveSculptState.soloBoostOn;
 }
 

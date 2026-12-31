@@ -105,15 +105,33 @@ function formatMappingLabel(m) {
 // • 4 Instant Stage Profiles + TRS Expression Pedal Router + On-Stage Mini Strip
 // ============================================================================
 const PEDAL_LABELS = ["A", "B", "C", "D", "E (A+B)", "F (C+D)"];
-const PEDAL_MINI_LABELS = ["A", "B", "C", "D", "E•AB", "F•CD"];
+const PEDAL_MINI_LABELS = ["A", "B", "C", "D", "E: A+B", "F: C+D"];
+const PEDAL_ROLE_HINTS = ["★ ขอบซ้าย", "กลางซ้าย", "กลางขวา", "★ ขอบขวา", "เหยียบคู่ซ้าย", "เหยียบคู่ขวา"];
+const TOGGLE_ACTION_KEYS = new Set([
+  "toggleSmartHarm",
+  "reverbThrow",
+  "soloBoost",
+  "comboBoostThrow",
+  "freezeChord",
+  "toggleRotator",
+  "toggleAmbientPad"
+]);
+const SHARM_KEY_LABELS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 const PROFILE_ORDER = ["allrounder", "ewi_solo", "handsfree_gig", "party_show"];
 let quickLearnStep = -1;     // -1 = inactive, 0..quickLearnMax-1 = wizard step
 let quickLearnMax = 6;       // 4 (A..D) or 6 (A..F)
 let singleSwitchLearnIdx = -1; // -1 = inactive, 0..5 = learning single switch [A]..[F]
 let learningExprCc = false;
+let lastPedalStompText = "";
+let lastPedalStompTimer = null;
+let lastExprPct = -1;
 const switchHoldTimers = [null, null, null, null, null, null];
 const switchHoldFired = [false, false, false, false, false, false];
 const switchLastDownTs = [0, 0, 0, 0, 0, 0];
+
+bus.addEventListener("pedal:status-sync", () => {
+  syncMvavePedalLeds();
+});
 
 function ensurePedalConfigShape() {
   const cfg = S.midiConfig;
@@ -195,6 +213,156 @@ function cyclePedalProfile(delta = 1) {
   applyPedalProfile(nextId, false);
 }
 
+function isToggleAction(actKey) {
+  return TOGGLE_ACTION_KEYS.has(actKey);
+}
+
+function getActiveLatchedEffects() {
+  const active = [];
+  if (smartHarmState?.mode && smartHarmState.mode !== "off") {
+    const kName = SHARM_KEY_LABELS[smartHarmState.keyRoot ?? 0] || "C";
+    active.push({
+      key: "toggleSmartHarm",
+      tone: "amber",
+      label: `🎺 4-Voice (${kName})`,
+      offFn: () => executeMappedAction("toggleSmartHarm")
+    });
+  }
+  if (liveSculptState?.soloBoostOn) {
+    active.push({
+      key: "soloBoost",
+      tone: "fire",
+      label: "🔥 SOLO BOOST",
+      offFn: () => executeMappedAction("soloBoost")
+    });
+  }
+  if (liveSculptState?.reverbThrowOn) {
+    active.push({
+      key: "reverbThrow",
+      tone: "cyan",
+      label: "🌊 REV THROW",
+      offFn: () => setPedalReverbThrow(false, false)
+    });
+  }
+  if (ewiProState?.frozen) {
+    active.push({
+      key: "freezeChord",
+      tone: "emerald",
+      label: "🔒 FREEZE",
+      offFn: () => executeMappedAction("freezeChord")
+    });
+  }
+  if (ewiProState?.rotatorOn) {
+    active.push({
+      key: "toggleRotator",
+      tone: "purple",
+      label: `🔄 ROTATOR (${ewiProState.rotVoices || 4})`,
+      offFn: () => executeMappedAction("toggleRotator")
+    });
+  }
+  if (apadActiveKey) {
+    active.push({
+      key: "toggleAmbientPad",
+      tone: "teal",
+      label: `🎹 PAD (${apadActiveKey})`,
+      offFn: () => executeMappedAction("toggleAmbientPad")
+    });
+  }
+  return active;
+}
+
+function recordPedalStompFeedback(slotIdx, actionKey, pressKind = "แตะ") {
+  if (!actionKey || actionKey === "none") return;
+  const meta = getActionMeta(actionKey);
+  const swTag = typeof slotIdx === "number" && PEDAL_MINI_LABELS[slotIdx]
+    ? `[${PEDAL_MINI_LABELS[slotIdx]}${pressKind === "ค้าง" ? " ค้าง" : ""}]`
+    : "[PEDAL]";
+  if (isToggleAction(actionKey)) {
+    const onNow = isActionLatchedOn(actionKey);
+    lastPedalStompText = `🦶 ${swTag} ${meta.shortLabel} → ${onNow ? "เปิด (ON)" : "ปิด (OFF)"}`;
+  } else {
+    lastPedalStompText = `🦶 ${swTag} ${meta.shortLabel}`;
+  }
+  if (lastPedalStompTimer) clearTimeout(lastPedalStompTimer);
+  const pill = document.getElementById("stageLastStompPill");
+  if (pill) {
+    pill.textContent = lastPedalStompText;
+    pill.classList.add("just-stomped");
+  }
+  renderPerformPedalStatusHud(true);
+  lastPedalStompTimer = setTimeout(() => {
+    const p2 = document.getElementById("stageLastStompPill");
+    if (p2) p2.classList.remove("just-stomped");
+    document.querySelectorAll(".perf-last-stomp-chip").forEach((el) => el.classList.remove("just-stomped"));
+  }, 2200);
+}
+
+function renderPerformPedalStatusHud(pulseStomp = false) {
+  const activeFx = getActiveLatchedEffects();
+  const cfg = ensurePedalConfigShape();
+
+  const populateStatusBox = (box, includeIdleHint = false) => {
+    if (!box) return;
+    box.innerHTML = "";
+
+    if (lastPedalStompText) {
+      const stompChip = document.createElement("span");
+      stompChip.className = "perf-last-stomp-chip" + (pulseStomp ? " just-stomped" : "");
+      stompChip.textContent = lastPedalStompText;
+      box.appendChild(stompChip);
+    } else if (includeIdleHint && activeFx.length === 0) {
+      const idle = document.createElement("span");
+      idle.className = "perf-pedal-idle-chip";
+      idle.textContent = `🦶 ${PEDAL_PROFILES[cfg.activePedalProfile]?.name.split(" (")[0] || "M-VAVE พร้อม"}`;
+      box.appendChild(idle);
+    }
+
+    activeFx.forEach((fx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `perf-fx-active-pill tone-${fx.tone}`;
+      b.setAttribute("aria-pressed", "true");
+      b.setAttribute("aria-label", `${fx.label} เปิดอยู่ แตะเพื่อปิด`);
+      b.title = "กำลังเปิดใช้งาน • แตะเพื่อปิดทันที";
+      b.textContent = `${fx.label} • ON`;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        fx.offFn();
+        syncMvavePedalLeds();
+      };
+      box.appendChild(b);
+    });
+
+    if (cfg.exprPedal?.target !== "off" && lastExprPct >= 0) {
+      const expChip = document.createElement("span");
+      expChip.className = "perf-expr-live-chip";
+      expChip.textContent = `🎚️ EXP ${lastExprPct}%`;
+      box.appendChild(expChip);
+    }
+  };
+
+  populateStatusBox(document.getElementById("perfHeroPedalStatus"), true);
+  populateStatusBox(document.getElementById("iphPedalStatusRow"), false);
+
+  const dockPills = document.getElementById("stageActiveFxPills");
+  if (dockPills) {
+    dockPills.innerHTML = "";
+    activeFx.forEach((fx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `perf-fx-active-pill tone-${fx.tone}`;
+      b.setAttribute("aria-pressed", "true");
+      b.setAttribute("aria-label", `${fx.label} เปิดอยู่ แตะเพื่อปิด`);
+      b.textContent = `${fx.label} • ON`;
+      b.onclick = () => {
+        fx.offFn();
+        syncMvavePedalLeds();
+      };
+      dockPills.appendChild(b);
+    });
+  }
+}
+
 function flashPedalSlotUI(slotIdxOrActionKey, activePulse = true) {
   const selector = typeof slotIdxOrActionKey === "number"
     ? `[data-pslot="${slotIdxOrActionKey}"]`
@@ -209,13 +377,44 @@ function flashPedalSlotUI(slotIdxOrActionKey, activePulse = true) {
 }
 
 function syncMvavePedalLeds() {
-  ensurePedalConfigShape();
+  const cfg = ensurePedalConfigShape();
   document.querySelectorAll("[data-pslot]").forEach((el) => {
     const idx = parseInt(el.dataset.pslot, 10);
-    const tapKey = S.midiConfig.pedalSlots[idx];
-    const holdKey = S.midiConfig.pedalHoldSlots[idx];
-    el.classList.toggle("latched-on", isActionLatchedOn(tapKey) || isActionLatchedOn(holdKey));
+    const tapKey = cfg.pedalSlots[idx];
+    const holdKey = cfg.pedalHoldSlots[idx];
+    const tapIsToggle = isToggleAction(tapKey);
+    const holdIsToggle = holdKey && holdKey !== "none" && isToggleAction(holdKey);
+    const tapOn = isActionLatchedOn(tapKey);
+    const holdOn = holdIsToggle && isActionLatchedOn(holdKey);
+    const anyOn = tapOn || holdOn;
+
+    el.classList.toggle("latched-on", anyOn);
+    if (tapIsToggle || holdIsToggle) {
+      el.setAttribute("aria-pressed", anyOn ? "true" : "false");
+    } else {
+      el.removeAttribute("aria-pressed");
+    }
+
+    const stateEl = el.querySelector("[data-pstate]");
+    if (stateEl) {
+      if (tapIsToggle) {
+        stateEl.textContent = tapOn ? "ON" : "OFF";
+        stateEl.className = "sp-state-pill " + (tapOn ? "is-on" : "is-off");
+      } else if (holdIsToggle) {
+        stateEl.textContent = holdOn ? "ค้าง:ON" : "พร้อม";
+        stateEl.className = "sp-state-pill " + (holdOn ? "is-on" : "is-ready");
+      } else {
+        stateEl.textContent = "กดยิง";
+        stateEl.className = "sp-state-pill is-shot";
+      }
+    }
+
+    const holdEl = el.querySelector("[data-phold]");
+    if (holdEl) {
+      holdEl.classList.toggle("hold-active", !!holdOn);
+    }
   });
+  renderPerformPedalStatusHud(false);
 }
 
 function renderOnStagePedalStrip() {
@@ -225,7 +424,10 @@ function renderOnStagePedalStrip() {
   const cfg = ensurePedalConfigShape();
 
   strip.classList.toggle("hidden", !cfg.showStagePedalStrip);
-  if (thumbToggle) thumbToggle.classList.toggle("active", !!cfg.showStagePedalStrip);
+  if (thumbToggle) {
+    thumbToggle.classList.toggle("active", !!cfg.showStagePedalStrip);
+    thumbToggle.setAttribute("aria-pressed", cfg.showStagePedalStrip ? "true" : "false");
+  }
 
   const profSel = document.getElementById("stagePedalProfileSel");
   if (profSel) {
@@ -241,36 +443,65 @@ function renderOnStagePedalStrip() {
     profSel.value = cfg.activePedalProfile;
   }
 
+  const buildMiniSwitch = (i) => {
+    const tapMeta = getActionMeta(cfg.pedalSlots[i]);
+    const holdKey = cfg.pedalHoldSlots[i];
+    const holdMeta = holdKey && holdKey !== "none" ? getActionMeta(holdKey) : null;
+    const isCombo = i >= 4;
+    const isEdgeAnchor = i === 0 || i === 3;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sp-mini-switch"
+      + (isCombo ? " sp-mini-combo" : "")
+      + (isEdgeAnchor ? " sp-edge-anchor" : "");
+    btn.dataset.pslot = String(i);
+    btn.title = holdMeta
+      ? `[${PEDAL_LABELS[i]} • ${PEDAL_ROLE_HINTS[i]}] แตะสั้น: ${tapMeta.shortLabel} • กดค้าง: ${holdMeta.shortLabel}`
+      : `[${PEDAL_LABELS[i]} • ${PEDAL_ROLE_HINTS[i]}] ${tapMeta.shortLabel}`;
+    btn.innerHTML = `
+      <div class="sp-sw-top">
+        <span class="sp-sw-id">
+          <span class="sp-mini-led" aria-hidden="true"></span>
+          <span class="sp-mini-let">${PEDAL_MINI_LABELS[i]}</span>
+          ${isEdgeAnchor ? `<span class="sp-edge-star" title="ปุ่มขอบตัวเครื่อง เหยียบง่ายไม่ต้องก้มมอง">★</span>` : ""}
+        </span>
+        <span class="sp-state-pill" data-pstate="1">OFF</span>
+      </div>
+      <div class="sp-mini-tap">${tapMeta.shortLabel}</div>
+      ${holdMeta ? `<div class="sp-mini-hold" data-phold="1">ค้าง: ${holdMeta.shortLabel}</div>` : `<div class="sp-mini-hold sp-hold-empty">—</div>`}
+    `;
+    btn.onclick = () => {
+      executeMappedAction(tapMeta.key);
+      recordPedalStompFeedback(i, tapMeta.key, "แตะ");
+      flashPedalSlotUI(i, true);
+    };
+    return btn;
+  };
+
   const cellsBox = document.getElementById("stagePedalMiniCells");
   if (cellsBox) {
     cellsBox.innerHTML = "";
-    for (let i = 0; i < 6; i++) {
-      const tapMeta = getActionMeta(cfg.pedalSlots[i]);
-      const holdKey = cfg.pedalHoldSlots[i];
-      const holdMeta = holdKey && holdKey !== "none" ? getActionMeta(holdKey) : null;
-      const isCombo = i >= 4;
 
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "sp-mini-switch"
-        + (isCombo ? " sp-mini-combo" : "")
-        + ((isActionLatchedOn(tapMeta.key) || (holdMeta && isActionLatchedOn(holdMeta.key))) ? " latched-on" : "");
-      btn.dataset.pslot = String(i);
-      btn.title = holdMeta
-        ? `[${PEDAL_LABELS[i]}] แตะสั้น: ${tapMeta.shortLabel} • กดค้าง: ${holdMeta.shortLabel}`
-        : `[${PEDAL_LABELS[i]}] ${tapMeta.shortLabel}`;
-      btn.innerHTML = `
-        <span class="sp-mini-let">${PEDAL_MINI_LABELS[i]}</span>
-        <span class="sp-mini-tap">${tapMeta.shortLabel}</span>
-        ${holdMeta ? `<span class="sp-mini-hold">ค้าง: ${holdMeta.shortLabel}</span>` : ""}
-      `;
-      btn.onclick = () => {
-        executeMappedAction(tapMeta.key);
-        flashPedalSlotUI(i, true);
-      };
-      cellsBox.appendChild(btn);
-    }
+    // Ergonomic 2-Zone Spatial Layout (1:1 with Left Foot A-B+E and Right Foot C-D+F!)
+    const leftZone = document.createElement("div");
+    leftZone.className = "sp-zone sp-zone-left";
+    const leftPair = document.createElement("div");
+    leftPair.className = "sp-zone-pair";
+    leftPair.append(buildMiniSwitch(0), buildMiniSwitch(1));
+    leftZone.append(buildMiniSwitch(4), leftPair);
+
+    const rightZone = document.createElement("div");
+    rightZone.className = "sp-zone sp-zone-right";
+    const rightPair = document.createElement("div");
+    rightPair.className = "sp-zone-pair";
+    rightPair.append(buildMiniSwitch(2), buildMiniSwitch(3));
+    rightZone.append(buildMiniSwitch(5), rightPair);
+
+    cellsBox.append(leftZone, rightZone);
   }
+
+  syncMvavePedalLeds();
 
   if (typeof fitFavoriteGridToViewport === "function") {
     requestAnimationFrame(fitFavoriteGridToViewport);
@@ -321,7 +552,11 @@ function renderMvavePedalboard() {
 
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "mvave-footswitch" + (isComboEF ? " mvave-combo-switch" : "") + (isLearningThis ? " learning" : "");
+    const isEdgeAnchor = idx === 0 || idx === 3;
+    btn.className = "mvave-footswitch"
+      + (isComboEF ? " mvave-combo-switch" : "")
+      + (isEdgeAnchor ? " mvave-edge-anchor" : "")
+      + (isLearningThis ? " learning" : "");
     btn.dataset.pslot = String(idx);
     btn.dataset.act = tapObj.key;
     btn.title = isComboEF
@@ -329,12 +564,18 @@ function renderMvavePedalboard() {
       : "แตะเพื่อทดสอบเสียง/คำสั่ง Tap • กดค้างบนแป้นจริง (โหมด CC Momentary) เพื่อใช้คำสั่ง Hold";
     btn.innerHTML = `
       <div class="mvave-sw-toprow">
-        <span class="mvave-led"></span>
-        <span class="mvave-letter">[${PEDAL_LABELS[idx]}]</span>
-        <span class="mvave-single-learn" data-swlearn="${idx}" title="สอนรหัส MIDI เฉพาะปุ่ม [${PEDAL_LABELS[idx]}]">${singleSwitchLearnIdx === idx ? "✕" : "🎯"}</span>
+        <span style="display:inline-flex; align-items:center; gap:5px;">
+          <span class="mvave-led"></span>
+          <span class="mvave-letter">[${PEDAL_LABELS[idx]}]</span>
+          <span class="mvave-role-tag">${PEDAL_ROLE_HINTS[idx]}</span>
+        </span>
+        <span style="display:inline-flex; align-items:center; gap:4px;">
+          <span class="sp-state-pill" data-pstate="1">OFF</span>
+          <span class="mvave-single-learn" data-swlearn="${idx}" title="สอนรหัส MIDI เฉพาะปุ่ม [${PEDAL_LABELS[idx]}]">${singleSwitchLearnIdx === idx ? "✕" : "🎯"}</span>
+        </span>
       </div>
       <strong class="mvave-act-name">${tapObj.shortLabel}</strong>
-      <span class="mvave-hold-sub">${holdKey !== "none" ? `ค้าง: ${holdObj.shortLabel}` : "ไม่มีคำสั่งค้าง"}</span>
+      <span class="mvave-hold-sub" data-phold="1">${holdKey !== "none" ? `ค้าง: ${holdObj.shortLabel}` : "ไม่มีคำสั่งค้าง"}</span>
       <span class="mvave-midi-tag">${isLearningThis ? "รอเหยียบ..." : (isComboEF ? `${formatMappingLabel(swMap)} / เหยียบคู่` : formatMappingLabel(swMap))}</span>
     `;
     btn.onclick = (ev) => {
@@ -357,6 +598,7 @@ function renderMvavePedalboard() {
         return;
       }
       executeMappedAction(tapObj.key);
+      recordPedalStompFeedback(idx, tapObj.key, "แตะ");
       flashPedalSlotUI(idx, true);
     };
 
@@ -395,21 +637,25 @@ function renderMvavePedalboard() {
     return col;
   };
 
-  // Top Combo Row: [E (A+B)] above A-B, [F (C+D)] above C-D (authentic M-VAVE Chocolate Plus layout!)
-  const comboGrid = document.getElementById("mvaveComboGrid");
-  if (comboGrid) {
-    comboGrid.innerHTML = "";
-    comboGrid.append(buildSwitchCard(4, true), buildSwitchCard(5, true));
-  }
-
-  // Main 4 Footswitches Row: [A] [B] [C] [D]
-  grid.innerHTML = "";
-  for (let idx = 0; idx < 4; idx++) {
-    grid.appendChild(buildSwitchCard(idx, false));
-  }
-  if (!comboGrid) {
-    // Fallback if combo container missing
-    grid.append(buildSwitchCard(4, true), buildSwitchCard(5, true));
+  // Spatial 2-Zone Chassis: Left Zone (E above A-B) | Right Zone (F above C-D)
+  const comboLeft = document.getElementById("mvaveComboLeft");
+  const pairLeft = document.getElementById("mvavePairLeft");
+  const comboRight = document.getElementById("mvaveComboRight");
+  const pairRight = document.getElementById("mvavePairRight");
+  if (comboLeft && pairLeft && comboRight && pairRight) {
+    comboLeft.innerHTML = "";
+    pairLeft.innerHTML = "";
+    comboRight.innerHTML = "";
+    pairRight.innerHTML = "";
+    comboLeft.appendChild(buildSwitchCard(4, true));
+    pairLeft.append(buildSwitchCard(0, false), buildSwitchCard(1, false));
+    comboRight.appendChild(buildSwitchCard(5, true));
+    pairRight.append(buildSwitchCard(2, false), buildSwitchCard(3, false));
+  } else {
+    grid.innerHTML = "";
+    for (let idx = 0; idx < 6; idx++) {
+      grid.appendChild(buildSwitchCard(idx, idx >= 4));
+    }
   }
 
   syncMvavePedalLeds();
@@ -827,6 +1073,7 @@ function handleMidiInputMessage(port, event) {
 
   if (!isStrictlyAe20 && msg.type === "cc" && msg.number === cfg.exprPedal.cc && cfg.exprPedal.target !== "off") {
     const pct = Math.round((msg.value / 127) * 100);
+    lastExprPct = pct;
     const fill = document.getElementById("mvaveExprMeterFill");
     if (fill) fill.style.width = `${pct}%`;
     if (cfg.exprPedal.target === "morph") {
@@ -840,6 +1087,7 @@ function handleMidiInputMessage(port, event) {
     } else if (cfg.exprPedal.target === "padvol") {
       setAmbientPadVolumeNorm(msg.value / 127);
     }
+    renderPerformPedalStatusHud(false);
     return;
   }
 
@@ -924,6 +1172,7 @@ function handleMidiInputMessage(port, event) {
           switchHoldFired[0] = true;
           switchHoldFired[1] = true;
           executeMappedAction(cfg.pedalSlots[4]);
+          recordPedalStompFeedback(4, cfg.pedalSlots[4], "แตะ");
           flashPedalSlotUI(4, true);
           break;
         }
@@ -935,6 +1184,7 @@ function handleMidiInputMessage(port, event) {
           switchHoldFired[2] = true;
           switchHoldFired[3] = true;
           executeMappedAction(cfg.pedalSlots[5]);
+          recordPedalStompFeedback(5, cfg.pedalSlots[5], "แตะ");
           flashPedalSlotUI(5, true);
           break;
         }
@@ -942,6 +1192,7 @@ function handleMidiInputMessage(port, event) {
         // Direct Momentary Reverb Throw as primary action
         if (tapKey === "reverbThrow" && !hasHold) {
           setPedalReverbThrow(true, false);
+          recordPedalStompFeedback(i, "reverbThrow", "แตะ");
           flashPedalSlotUI(i, true);
           break;
         }
@@ -952,6 +1203,7 @@ function handleMidiInputMessage(port, event) {
           if (now - (lastTriggerTime[`sw_${i}`] || 0) >= debounce) {
             lastTriggerTime[`sw_${i}`] = now;
             executeMappedAction(tapKey);
+            recordPedalStompFeedback(i, tapKey, "แตะ");
             flashPedalSlotUI(i, true);
           }
           if (hasHold) {
@@ -961,6 +1213,7 @@ function handleMidiInputMessage(port, event) {
               switchHoldFired[i] = true;
               if (holdKey === "reverbThrow") setPedalReverbThrow(true, false);
               else executeMappedAction(holdKey);
+              recordPedalStompFeedback(i, holdKey, "ค้าง");
               flashPedalSlotUI(i, true);
             }, 440);
           }
@@ -974,6 +1227,7 @@ function handleMidiInputMessage(port, event) {
           switchHoldFired[i] = true;
           if (holdKey === "reverbThrow") setPedalReverbThrow(true, false);
           else executeMappedAction(holdKey);
+          recordPedalStompFeedback(i, holdKey, "ค้าง");
           flashPedalSlotUI(i, true);
         }, 350);
       } else {
@@ -981,11 +1235,16 @@ function handleMidiInputMessage(port, event) {
         clearTimeout(switchHoldTimers[i]);
         if (tapKey === "reverbThrow" && !hasHold) {
           setPedalReverbThrow(false, false);
+          recordPedalStompFeedback(i, "reverbThrow", "แตะ");
         } else if (switchHoldFired[i]) {
           switchHoldFired[i] = false;
-          if (holdKey === "reverbThrow") setPedalReverbThrow(false, false);
+          if (holdKey === "reverbThrow") {
+            setPedalReverbThrow(false, false);
+            recordPedalStompFeedback(i, "reverbThrow", "ค้าง");
+          }
         } else if (!tapMeta.instantTap && hasHold) {
           executeMappedAction(tapKey);
+          recordPedalStompFeedback(i, tapKey, "แตะ");
         }
         flashPedalSlotUI(i, false);
       }
@@ -999,6 +1258,7 @@ function handleMidiInputMessage(port, event) {
       switchLastDownTs[0] = 0;
       switchLastDownTs[1] = 0;
       executeMappedAction(cfg.pedalSlots[4]);
+      recordPedalStompFeedback(4, cfg.pedalSlots[4], "แตะ");
       flashPedalSlotUI(4, true);
       break;
     }
@@ -1006,6 +1266,7 @@ function handleMidiInputMessage(port, event) {
       switchLastDownTs[2] = 0;
       switchLastDownTs[3] = 0;
       executeMappedAction(cfg.pedalSlots[5]);
+      recordPedalStompFeedback(5, cfg.pedalSlots[5], "แตะ");
       flashPedalSlotUI(5, true);
       break;
     }
@@ -1013,11 +1274,9 @@ function handleMidiInputMessage(port, event) {
     if (now - prevDown < debounce) break;
 
     // Smart PC upgrade: if [D] is Solo Boost + Hold Reverb Throw, run 2-in-1 Combo automatically in PC mode!
-    if (tapKey === "soloBoost" && holdKey === "reverbThrow") {
-      executeMappedAction("comboBoostThrow");
-    } else {
-      executeMappedAction(tapKey);
-    }
+    const executedKey = (tapKey === "soloBoost" && holdKey === "reverbThrow") ? "comboBoostThrow" : tapKey;
+    executeMappedAction(executedKey);
+    recordPedalStompFeedback(i, executedKey, "แตะ");
     flashPedalSlotUI(i, true);
     break;
   }
