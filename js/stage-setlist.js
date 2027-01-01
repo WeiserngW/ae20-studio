@@ -1849,14 +1849,40 @@ function initSuperNaturalPanel() {
   }
 }
 
+const WAKE_LOCK_PREF_KEY = "ae20_u05_wakelock_v1";
+const wakeLockControllerState = {
+  wanted: true,
+  status: "off", // "on" | "armed" | "unsupported" | "off"
+  sentinel: null,
+  gestureArmed: false,
+  initialized: false
+};
+
+function isScreenWakeLockSupported() {
+  return typeof navigator !== "undefined" && !!navigator.wakeLock && typeof navigator.wakeLock.request === "function";
+}
+
+function getWakeLockDiagnosticState() {
+  return {
+    supported: isScreenWakeLockSupported(),
+    wanted: wakeLockControllerState.wanted,
+    status: wakeLockControllerState.status,
+    active: !!(wakeLockControllerState.sentinel && !wakeLockControllerState.sentinel.released)
+  };
+}
+
 function initStageThemeAndLock() {
   const PREFS_KEY = "ae20_u05_ui_prefs_v2";
-  // Default: Dark Stage Mode + Clean Show Mode (locked = true) + iPad Fit ON + Auto iPhone Mode if screen <= 600px
+  // Default: Dark Stage Mode + Clean Show Mode (locked = true) + Wake Lock ON + iPad Fit ON + Auto iPhone Mode if screen <= 600px
   const isSmallPhone = () => window.innerWidth <= 600;
-  let prefs = { dark: true, locked: true, fit: true, iphone: isSmallPhone(), iphoneManual: false };
+  let prefs = { dark: true, locked: true, fit: true, wakeLock: true, iphone: isSmallPhone(), iphoneManual: false };
   try {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || "null");
     if (saved) prefs = { ...prefs, ...saved };
+    const savedWl = localStorage.getItem(WAKE_LOCK_PREF_KEY);
+    if (savedWl === "0" || savedWl === "1") {
+      prefs.wakeLock = savedWl === "1";
+    }
     // Always open in clean Show Mode (never start in Edit Mode on initial load)
     prefs.locked = true;
     // Always auto-enable iPhone mode on <= 600px phones unless user explicitly toggled it off on this device
@@ -1913,66 +1939,168 @@ function initStageThemeAndLock() {
       S.extraBtnsEditMode = false;
       renderExtraPerfButtons();
     }
-    syncScreenWakeLock(!!(prefs.locked || prefs.dark));
+    syncScreenWakeLock(!!prefs.wakeLock).catch(() => {});
   };
 
-  // Phase 4: Screen Wake Lock API bound to Stage Lock & Dark Stage (with graceful iPad Bluefy fallback)
-  let wakeLockSentinel = null;
-  let wakeLockWanted = true;
+  // Screen Wake Lock Controller (Default ON in Stage Mode, localStorage persisted, 1st-gesture + visibilitychange resilient)
+  const FALLBACK_TOOLTIP = "เบราว์เซอร์นี้ไม่รองรับ Web Wake Lock (เช่น Bluefy / iOS WebView รุ่นเก่า) — กรุณาเช็กการตั้งค่า iPad: Settings → Display & Brightness → Auto-Lock → Never";
 
-  function updateWakeLockBadge(state) {
+  function updateWakeLockUI(state) {
+    wakeLockControllerState.status = state;
+    const isPressed = wakeLockControllerState.wanted;
     const badge = document.getElementById("wakeLockBadge");
-    if (!badge) return;
-    badge.classList.remove("wl-on", "wl-fallback", "wl-off");
+    const topBtn = document.getElementById("btnWakeLockTop");
+    const midiBtn = document.getElementById("btnWakeLockMidi");
+    const hintEl = document.getElementById("wakeLockFallbackHint");
+
+    const applyClasses = (el) => {
+      if (!el) return;
+      el.classList.remove("wl-on", "wl-fallback", "wl-off");
+      el.classList.add(state === "on" || state === "armed" ? "wl-on" : state === "unsupported" ? "wl-fallback" : "wl-off");
+      el.setAttribute("aria-pressed", isPressed ? "true" : "false");
+    };
+
+    applyClasses(badge);
+    applyClasses(topBtn);
+    applyClasses(midiBtn);
+
     if (state === "on") {
-      badge.classList.add("wl-on");
-      badge.textContent = "🔆 Wake Lock: ON";
-    } else if (state === "fallback") {
-      badge.classList.add("wl-fallback");
-      badge.textContent = "🔆 Wake: Fallback";
+      const tip = "🔒 กันจอดับ (Wake Lock) ทำงานอยู่ — หน้าจอจะไม่ดับเองระหว่างเล่นสด (แตะเพื่อปิด)";
+      if (badge) { badge.textContent = "🔒 กันจอดับ: ON"; badge.title = tip; }
+      if (topBtn) { topBtn.textContent = "🔒 กันจอดับ ✓"; topBtn.title = tip; }
+      if (midiBtn) { midiBtn.textContent = "🔒 กันจอดับ (Wake Lock): เปิด ✓"; midiBtn.title = tip; }
+      if (hintEl) hintEl.textContent = "สถานะ: เปิดค้างหน้าจอสำเร็จ (Screen Wake Lock Active • ต่ออายุอัตโนมัติเมื่อสลับกลับมาหน้าเว็บ)";
+    } else if (state === "armed") {
+      const tip = "🔒 กันจอดับ (Wake Lock) เปิดไว้แล้ว — จะล็อกหน้าจอไม่ให้ดับทันทีที่แตะหน้าจอครั้งแรก";
+      if (badge) { badge.textContent = "🔒 กันจอดับ: พร้อม"; badge.title = tip; }
+      if (topBtn) { topBtn.textContent = "🔒 กันจอดับ"; topBtn.title = tip; }
+      if (midiBtn) { midiBtn.textContent = "🔒 กันจอดับ (Wake Lock): พร้อมล็อก"; midiBtn.title = tip; }
+      if (hintEl) hintEl.textContent = "สถานะ: เปิดไว้แล้ว (แตะหน้าจอ 1 ครั้งเพื่อเริ่มล็อกหน้าจอตามมาตรฐานเบราว์เซอร์)";
+    } else if (state === "unsupported") {
+      if (badge) { badge.textContent = "🔆 กันจอดับ: ตั้งค่า iPad"; badge.title = FALLBACK_TOOLTIP; }
+      if (topBtn) { topBtn.textContent = "🔆 กันจอดับ (iPad)"; topBtn.title = FALLBACK_TOOLTIP; }
+      if (midiBtn) { midiBtn.textContent = "🔒 กันจอดับ (Wake Lock): เช็ก Auto-Lock"; midiBtn.title = FALLBACK_TOOLTIP; }
+      if (hintEl) hintEl.textContent = "💡 เบราว์เซอร์นี้ไม่รองรับ Web Wake Lock — แนะนำเช็กตั้งค่า iPad: Settings → Display & Brightness → Auto-Lock → Never";
     } else {
-      badge.classList.add("wl-off");
-      badge.textContent = "🔆 Wake: OFF";
+      const tip = "🔓 ปิดโหมดกันจอดับอยู่ — แตะเพื่อเปิด 🔒 กันจอดับ (Wake Lock)";
+      if (badge) { badge.textContent = "🔓 กันจอดับ: OFF"; badge.title = tip; }
+      if (topBtn) { topBtn.textContent = "🔓 กันจอดับ"; topBtn.title = tip; }
+      if (midiBtn) { midiBtn.textContent = "🔒 กันจอดับ (Wake Lock): ปิด"; midiBtn.title = tip; }
+      if (hintEl) hintEl.textContent = "สถานะ: ปิดอยู่ (หน้าจอจะพักตามเวลา Auto-Lock ปกติของเครื่อง)";
     }
+  }
+
+  function armFirstGestureWakeLock() {
+    if (wakeLockControllerState.gestureArmed || typeof window === "undefined") return;
+    wakeLockControllerState.gestureArmed = true;
+    const onFirstGesture = () => {
+      wakeLockControllerState.gestureArmed = false;
+      window.removeEventListener("pointerdown", onFirstGesture);
+      window.removeEventListener("touchstart", onFirstGesture);
+      window.removeEventListener("keydown", onFirstGesture);
+      if (wakeLockControllerState.wanted) {
+        syncScreenWakeLock(true).catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", onFirstGesture, { passive: true });
+    window.addEventListener("touchstart", onFirstGesture, { passive: true });
+    window.addEventListener("keydown", onFirstGesture, { passive: true });
   }
 
   async function syncScreenWakeLock(shouldHold) {
-    wakeLockWanted = !!shouldHold;
-    if (!wakeLockWanted) {
-      if (wakeLockSentinel) {
-        try { await wakeLockSentinel.release(); } catch (_) {}
-        wakeLockSentinel = null;
+    wakeLockControllerState.wanted = !!shouldHold;
+    if (!wakeLockControllerState.wanted) {
+      if (wakeLockControllerState.sentinel) {
+        const prev = wakeLockControllerState.sentinel;
+        wakeLockControllerState.sentinel = null;
+        try { await prev.release(); } catch (_) {}
       }
-      updateWakeLockBadge("off");
-      return;
+      updateWakeLockUI("off");
+      return false;
     }
-    if (!navigator.wakeLock || typeof navigator.wakeLock.request !== "function") {
-      updateWakeLockBadge("fallback");
-      return;
+
+    if (!isScreenWakeLockSupported()) {
+      updateWakeLockUI("unsupported");
+      return false;
     }
-    if (document.visibilityState === "hidden") return;
-    if (wakeLockSentinel && !wakeLockSentinel.released) {
-      updateWakeLockBadge("on");
-      return;
+
+    if (document.visibilityState === "hidden") {
+      updateWakeLockUI("armed");
+      return false;
     }
+
+    if (wakeLockControllerState.sentinel && !wakeLockControllerState.sentinel.released) {
+      updateWakeLockUI("on");
+      return true;
+    }
+
     try {
-      wakeLockSentinel = await navigator.wakeLock.request("screen");
-      updateWakeLockBadge("on");
-      if (wakeLockSentinel && typeof wakeLockSentinel.addEventListener === "function") {
-        wakeLockSentinel.addEventListener("release", () => {
-          if (!wakeLockWanted) updateWakeLockBadge("off");
+      const sentinel = await navigator.wakeLock.request("screen");
+      // Guard against race if user toggled OFF while request() was awaiting
+      if (!wakeLockControllerState.wanted) {
+        try { await sentinel.release(); } catch (_) {}
+        updateWakeLockUI("off");
+        return false;
+      }
+      wakeLockControllerState.sentinel = sentinel;
+      updateWakeLockUI("on");
+      if (sentinel && typeof sentinel.addEventListener === "function") {
+        sentinel.addEventListener("release", () => {
+          if (wakeLockControllerState.sentinel === sentinel) {
+            wakeLockControllerState.sentinel = null;
+          }
+          if (!wakeLockControllerState.wanted) {
+            updateWakeLockUI("off");
+          } else if (document.visibilityState === "visible") {
+            armFirstGestureWakeLock();
+            updateWakeLockUI("armed");
+          }
         });
       }
+      return true;
     } catch (_) {
-      updateWakeLockBadge("fallback");
+      // Typically NotAllowedError before first user gesture -> arm 1st-gesture listener silently!
+      armFirstGestureWakeLock();
+      updateWakeLockUI("armed");
+      return false;
     }
   }
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && wakeLockWanted) {
-      syncScreenWakeLock(true);
-    }
+  function toggleWakeLockPref() {
+    prefs.wakeLock = !prefs.wakeLock;
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+      localStorage.setItem(WAKE_LOCK_PREF_KEY, prefs.wakeLock ? "1" : "0");
+    } catch (_) {}
+    syncScreenWakeLock(prefs.wakeLock)
+      .then((acquired) => {
+        if (!prefs.wakeLock) {
+          showToast("🔓 ปิดโหมดกันจอดับ (Wake Lock: OFF)");
+        } else if (!isScreenWakeLockSupported()) {
+          showToast("💡 เบราว์เซอร์นี้ไม่รองรับ Wake Lock — แนะนำตั้ง Auto-Lock บน iPad เป็น Never");
+        } else if (acquired) {
+          showToast("🔒 เปิดโหมดกันจอดับ (Screen Wake Lock: ON)");
+        } else {
+          showToast("🔒 เปิดโหมดกันจอดับแล้ว (จะล็อกหน้าจออัตโนมัติ)");
+        }
+      })
+      .catch(() => {});
+  }
+
+  ["btnWakeLockTop", "btnWakeLockMidi", "wakeLockBadge"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.onclick = toggleWakeLockPref;
   });
+
+  if (!wakeLockControllerState.initialized) {
+    wakeLockControllerState.initialized = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && wakeLockControllerState.wanted) {
+        syncScreenWakeLock(true).catch(() => {});
+      }
+    });
+  }
+  armFirstGestureWakeLock();
 
   applyPrefs();
 
@@ -3315,4 +3443,4 @@ function togglePedalComboBoostThrow() {
   return next;
 }
 
-export { BITE_MODE_LABELS, BREATH_CURVE_LABELS, CHORD_VOICINGS, SCULPT_XY_PRESETS, STAGE_FIX_MACROS, SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyStageFixMacro, applySuperKnobMorph, applyTranspose, bindEvents, breathBiteState, detectS1S2FromCc, editorSnapA, formatTransposeBadge, getSongSections, handleTapTempo, hudState, initChordVoicing, initEditorExtras, initFavQuickDock, initLiveSoundSculptor, initMidiClockOutUI, initMiniHud, initPreGigSelfTest, initProWorkstationFeatures, initStageThemeAndLock, initTransposeControls, liveSculptState, midiNumToName, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, populateSceneDropdown, renderBreathCurveSvg, renderMasterFxUI, renderMiniHud, renderSetlist, renderSuperNaturalPanel, renderTransposeUI, requestBreathBiteFromAe20, resolveSceneRef, runPreGigSelfTest, sendSculptCc, setPedalReverbThrow, setPedalSoloBoost, snapshotEditorA, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, togglePedalComboBoostThrow, togglePedalReverbThrow, togglePedalSoloBoost, updateBreathLiveDot, updateLiveBendDisplay, updateLiveNoteDisplay, updatePerformSpectrum };
+export { BITE_MODE_LABELS, BREATH_CURVE_LABELS, CHORD_VOICINGS, SCULPT_XY_PRESETS, STAGE_FIX_MACROS, SNAP_STORAGE_KEY, activeChordId, applyChordVoicing, applyStageFixMacro, applySuperKnobMorph, applyTranspose, bindEvents, breathBiteState, detectS1S2FromCc, editorSnapA, formatTransposeBadge, getSongSections, getWakeLockDiagnosticState, handleTapTempo, hudState, initChordVoicing, initEditorExtras, initFavQuickDock, initLiveSoundSculptor, initMidiClockOutUI, initMiniHud, initPreGigSelfTest, initProWorkstationFeatures, initStageThemeAndLock, initTransposeControls, liveSculptState, midiNumToName, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, populateSceneDropdown, renderBreathCurveSvg, renderMasterFxUI, renderMiniHud, renderSetlist, renderSuperNaturalPanel, renderTransposeUI, requestBreathBiteFromAe20, resolveSceneRef, runPreGigSelfTest, sendSculptCc, setPedalReverbThrow, setPedalSoloBoost, snapshotEditorA, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, togglePedalComboBoostThrow, togglePedalReverbThrow, togglePedalSoloBoost, updateBreathLiveDot, updateLiveBendDisplay, updateLiveNoteDisplay, updatePerformSpectrum };

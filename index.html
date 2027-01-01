@@ -53,6 +53,7 @@
     </button>
     <span id="footCtrlStatusBadge" class="footctrl-status-pill hidden" title="แป้นเหยียบไร้สายเชื่อมต่อพร้อมใช้งาน">FootCtrl ✓</span>
     <span id="ae20BatteryPill" class="battery-watchdog-pill hidden" title="ระดับแบตเตอรี่ AA Ni-MH ของ AE-20 (อัปเดตอัตโนมัติทุก 2 นาที)">🔋 --</span>
+    <button type="button" id="btnWakeLockTop" class="wakelock-toggle-btn wl-on" aria-pressed="true" title="🔒 กันจอดับ (Wake Lock) — ป้องกันหน้าจอ iPad ดับระหว่างเล่นสด">🔒 กันจอดับ</button>
     <button type="button" id="biteDriftBadge" class="bite-drift-pill hidden" title="ตรวจพบ Bite Sensor ค้างจากศูนย์ขณะไม่ได้เป่า • ปล่อยปากแล้วตั้ง Bite Center บน AE-20 (แตะเพื่อซ่อน)">⚠️ Bite Drift</button>
     <button id="btnPerformMode" class="perform-launch-btn" title="เข้าสู่โหมดเล่นสดเต็มจอ (ไม่มีแถบด้านบน + มี Live Mixer วิ่งด้านล่าง)">🎤 Perform</button>
     <button id="btnPanic" class="danger" title="หยุดเสียงค้างทั้งหมด (All Notes Off)">Panic</button>
@@ -70,7 +71,7 @@
         </div>
         <div class="vp-row" style="margin-top:6px;">
           <button type="button" id="btnPreGigSelfTest" class="vp-btn" style="flex:1;" title="ตรวจสอบระบบ Web MIDI, SysEx Ping, แบตเตอรี่ และ Offline Cache ก่อนขึ้นเวที">🩺 Pre-Gig Self-Test</button>
-          <span id="wakeLockBadge" class="wakelock-pill wl-fallback" title="สถานะ Screen Wake Lock ป้องกันจอ iPad ดับระหว่างโชว์">🔆 Wake: Fallback</span>
+          <button type="button" id="wakeLockBadge" class="wakelock-pill wl-on" aria-pressed="true" title="แตะเพื่อเปิด/ปิด Screen Wake Lock ป้องกันจอ iPad ดับระหว่างโชว์">🔒 กันจอดับ: ON</button>
         </div>
         <label class="vp-label" for="midiOutSelect">พอร์ต MIDI Out:</label>
         <select id="midiOutSelect" class="vp-select" aria-label="เลือก MIDI Out">
@@ -1331,12 +1332,20 @@
             <small>หากเปลี่ยนเสียง User แล้วไม่ตรงช่อง ให้สลับโหมดนี้แล้วลองกดส่งใหม่</small>
           </div>
 
-          <div class="setting-row" style="margin-bottom:0;">
+          <div class="setting-row">
             <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:500;">
               <input type="checkbox" id="midiOmniCheck" style="width:18px; height:18px;" />
               <span>รับทุก MIDI Channel (Omni Mode) สำหรับแป้นเหยียบ</span>
             </label>
             <small>เปิดไว้เพื่อให้แป้นเหยียบทำงานได้เสมอ ไม่ว่าจะตั้ง Channel ใด</small>
+          </div>
+
+          <div class="setting-row" style="margin-bottom:0;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span style="font-size:13px; font-weight:600;">ป้องกันหน้าจอดับบนเวที (Screen Wake Lock)</span>
+              <button type="button" id="btnWakeLockMidi" class="wakelock-toggle-btn wl-on" aria-pressed="true">🔒 กันจอดับ (Wake Lock)</button>
+            </div>
+            <small id="wakeLockFallbackHint">เปิดค้างหน้าจอ iPad / iPhone อัตโนมัติขณะเล่นสด (ต่ออายุอัตโนมัติเมื่อสลับกลับมาหน้าเว็บ)</small>
           </div>
         </div>
 
