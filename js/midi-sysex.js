@@ -1476,11 +1476,46 @@ function executeMappedAction(actionKey) {
 // ============================================================================
 // Web MIDI Setup + Auto-Reconnect + Real-Time Roland AE-20 SysEx Engine
 // ============================================================================
+const FOOT_CTRL_PORT_RE = /chocolate|footctrl|m-vave|sinco/i;
+const AE20_OUTPUT_PORT_RE = /ae-20|aerophone/i;
+const boundMidiInputs = new Map(); // Map<MIDIInput, Function> — guarantees 1 onmidimessage per input
+let manualOutOverrideId = null;    // Preserves manual #view-midi / header MIDI Out override while connected
+let lastFootCtrlConnected = false;
+
 let sysexEnabled = false;
 let ae20DevId = 0x10; // Roland default Device ID (17 -> 0x10)
 let liveAe20State = { msb: 85, lsb: null, pc: null, name: "", battery: null };
 S.scanAbortFlag = false;
 let pendingNameResolver = null;
+
+function isMidiPortConnected(port) {
+  return !!port && port.state !== "disconnected";
+}
+
+function detachMidiInputListener(inp) {
+  if (!inp) return;
+  const prevFn = boundMidiInputs.get(inp);
+  try { inp.onmidimessage = null; } catch (_) {}
+  if (prevFn && typeof inp.removeEventListener === "function") {
+    try { inp.removeEventListener("midimessage", prevFn); } catch (_) {}
+  }
+  boundMidiInputs.delete(inp);
+}
+
+function detachAllMidiInputListeners() {
+  Array.from(boundMidiInputs.keys()).forEach((inp) => detachMidiInputListener(inp));
+}
+
+function bindSingleMidiInputListener(inp) {
+  const existing = boundMidiInputs.get(inp);
+  if (existing && inp.onmidimessage === existing) return;
+  if (existing || inp.onmidimessage) {
+    detachMidiInputListener(inp);
+  }
+  const handler = (e) => handleMidiInputMessage(inp, e);
+  inp.onmidimessage = handler;
+  boundMidiInputs.set(inp, handler);
+}
 
 async function initMIDI(silent = false) {
   if (!navigator.requestMIDIAccess) {
@@ -1490,19 +1525,29 @@ async function initMIDI(silent = false) {
     return;
   }
   try {
+    const prevAccess = S.midiAccess;
+    let nextAccess = null;
     try {
-      S.midiAccess = await navigator.requestMIDIAccess({ sysex: true });
+      nextAccess = await navigator.requestMIDIAccess({ sysex: true });
       sysexEnabled = true;
     } catch (_) {
-      S.midiAccess = await navigator.requestMIDIAccess({ sysex: false });
+      nextAccess = await navigator.requestMIDIAccess({ sysex: false });
       sysexEnabled = false;
     }
+    if (prevAccess && prevAccess !== nextAccess) {
+      try { prevAccess.onstatechange = null; } catch (_) {}
+      detachAllMidiInputListeners();
+    }
+    S.midiAccess = nextAccess;
     refreshPorts();
     S.midiAccess.onstatechange = () => {
-      const wasConnected = !!S.selectedOut;
+      const wasOutConnected = !!(S.selectedOut && isMidiPortConnected(S.selectedOut));
+      const wasFootConnected = lastFootCtrlConnected;
       refreshPorts();
-      if (!wasConnected && S.selectedOut) {
+      if (!wasOutConnected && S.selectedOut) {
         showToast(`เชื่อมต่อ ${S.selectedOut.name} อัตโนมัติแล้ว`);
+      } else if (!wasFootConnected && lastFootCtrlConnected) {
+        showToast("🦶 เชื่อมต่อแป้นเหยียบ FootCtrl ✓ อัตโนมัติแล้ว");
       }
     };
     if (!silent) {
@@ -1519,63 +1564,170 @@ async function initMIDI(silent = false) {
 function refreshPorts() {
   if (!S.midiAccess) return;
 
-  // MIDI Outputs — prioritize saved lastOutName, then AE-20 / Aerophone / Roland
+  // 1. MIDI Outputs — Auto-attach /ae-20|aerophone/i when unbound or previous output disconnected,
+  // while preserving active manual selection in #view-midi / header popover!
   const outSel = document.getElementById("midiOutSelect");
-  const prevOutId = outSel.value;
-  outSel.innerHTML = '<option value="">-- เลือก MIDI Out --</option>';
-  let aeId = "";
+  const outSelView = document.getElementById("midiOutSelectView");
+  const connectedOutputs = new Map();
+  if (outSel) outSel.innerHTML = '<option value="">-- เลือก MIDI Out --</option>';
+  if (outSelView) outSelView.innerHTML = '<option value="">-- เลือก MIDI Out --</option>';
+
+  let ae20Id = "";
+  let rolandId = "";
   let savedId = "";
-  let firstId = "";
+  let firstNonPedalId = "";
+  let nonPedalCount = 0;
 
   S.midiAccess.outputs.forEach((out) => {
-    const opt = document.createElement("option");
-    opt.value = out.id;
-    opt.textContent = out.name;
-    outSel.appendChild(opt);
-    if (!firstId) firstId = out.id;
+    if (!isMidiPortConnected(out)) return;
+    connectedOutputs.set(out.id, out);
+    if (outSel) {
+      const opt = document.createElement("option");
+      opt.value = out.id;
+      opt.textContent = out.name;
+      outSel.appendChild(opt);
+    }
+    if (outSelView) {
+      const opt2 = document.createElement("option");
+      opt2.value = out.id;
+      opt2.textContent = out.name;
+      outSelView.appendChild(opt2);
+    }
+
     const name = out.name || "";
-    const lower = name.toLowerCase();
-    if (S.midiConfig.lastOutName && name === S.midiConfig.lastOutName) {
+    const isFootPedalOut = FOOT_CTRL_PORT_RE.test(name);
+    if (!isFootPedalOut) {
+      nonPedalCount++;
+      if (!firstNonPedalId) firstNonPedalId = out.id;
+    }
+    if (S.midiConfig.lastOutName && name === S.midiConfig.lastOutName && !isFootPedalOut) {
       savedId = out.id;
     }
-    if (lower.includes("ae-20") || lower.includes("aerophone") || lower.includes("roland")) {
-      aeId = out.id;
+    if (!ae20Id && AE20_OUTPUT_PORT_RE.test(name)) {
+      ae20Id = out.id;
+    }
+    if (!rolandId && /roland/i.test(name)) {
+      rolandId = out.id;
     }
   });
 
-  if (prevOutId && S.midiAccess.outputs.has(prevOutId)) {
-    outSel.value = prevOutId;
-  } else if (savedId) {
-    outSel.value = savedId;
-  } else if (aeId) {
-    outSel.value = aeId;
-  } else if (firstId && S.midiAccess.outputs.size === 1) {
-    outSel.value = firstId;
+  // Clear manual override if that specific manually chosen port disconnected
+  if (manualOutOverrideId && !connectedOutputs.has(manualOutOverrideId)) {
+    manualOutOverrideId = null;
   }
-  updateOut();
 
-  // MIDI Inputs
-  const inSel = document.getElementById("midiInSelect");
-  inSel.innerHTML = '<option value="__ALL__">รับจากทุกอุปกรณ์ MIDI Input (แนะนำ)</option>';
+  const currentBoundId = (S.selectedOut && connectedOutputs.has(S.selectedOut.id)) ? S.selectedOut.id : "";
+  let chosenOutId = "";
+  if (manualOutOverrideId !== null) {
+    chosenOutId = manualOutOverrideId;
+  } else if (currentBoundId) {
+    chosenOutId = currentBoundId;
+  } else if (ae20Id) {
+    chosenOutId = ae20Id;
+  } else if (savedId) {
+    chosenOutId = savedId;
+  } else if (rolandId) {
+    chosenOutId = rolandId;
+  } else if (firstNonPedalId && nonPedalCount === 1) {
+    chosenOutId = firstNonPedalId;
+  }
+
+  if (outSel) outSel.value = chosenOutId;
+  if (outSelView) outSelView.value = chosenOutId;
+  updateOut(false);
+
+  // 2. MIDI Inputs — Cleanly detach disconnected/stale listeners, bind 1 handler per connected port,
+  // auto-attach /chocolate|footctrl|m-vave|sinco/i, and update compact FootCtrl ✓ badge!
+  const connectedInputs = new Map();
   S.midiAccess.inputs.forEach((inp) => {
-    const opt = document.createElement("option");
-    opt.value = inp.id;
-    opt.textContent = inp.name;
-    inSel.appendChild(opt);
-    inp.onmidimessage = (e) => handleMidiInputMessage(inp, e);
+    if (isMidiPortConnected(inp)) {
+      connectedInputs.set(inp.id, inp);
+    }
   });
 
-  if (S.midiConfig.inputId !== "__ALL__" && S.midiAccess.inputs.has(S.midiConfig.inputId)) {
-    inSel.value = S.midiConfig.inputId;
-  } else {
-    inSel.value = "__ALL__";
+  // Remove handlers from any previously bound input that disconnected or disappeared
+  Array.from(boundMidiInputs.keys()).forEach((oldInp) => {
+    if (!isMidiPortConnected(oldInp) || connectedInputs.get(oldInp.id) !== oldInp) {
+      detachMidiInputListener(oldInp);
+    }
+  });
+
+  const inSel = document.getElementById("midiInSelect");
+  if (inSel) {
+    inSel.innerHTML = '<option value="__ALL__">รับจากทุกอุปกรณ์ MIDI Input (แนะนำ)</option>';
+  }
+  const matchedFootInputs = [];
+  let reconnectedSavedInId = "";
+
+  connectedInputs.forEach((inp) => {
+    if (inSel) {
+      const opt = document.createElement("option");
+      opt.value = inp.id;
+      opt.textContent = inp.name;
+      inSel.appendChild(opt);
+    }
+    bindSingleMidiInputListener(inp);
+
+    const name = inp.name || "";
+    if (FOOT_CTRL_PORT_RE.test(name)) {
+      matchedFootInputs.push(inp);
+    }
+    if (S.midiConfig.lastInName && name === S.midiConfig.lastInName && !reconnectedSavedInId) {
+      reconnectedSavedInId = inp.id;
+    }
+  });
+
+  let nextInId = S.midiConfig.inputId || "__ALL__";
+  if (nextInId !== "__ALL__") {
+    if (connectedInputs.has(nextInId)) {
+      // Keep active manual selection
+    } else if (reconnectedSavedInId) {
+      // Re-attach same named device if BLE/Bluefy assigned a new port ID on reconnect
+      nextInId = reconnectedSavedInId;
+      S.midiConfig.inputId = nextInId;
+      saveMidiConfig();
+    } else if (matchedFootInputs.length > 0) {
+      // Previous manual port disconnected -> auto-attach detected FootCtrl input
+      nextInId = matchedFootInputs[0].id;
+      S.midiConfig.inputId = nextInId;
+      saveMidiConfig();
+    } else {
+      // Fallback to __ALL__ so inputs never stay muted on a disconnected ID
+      nextInId = "__ALL__";
+      S.midiConfig.inputId = "__ALL__";
+      saveMidiConfig();
+    }
+  }
+  if (inSel) inSel.value = nextInId;
+
+  // Compact FootCtrl ✓ Connected Badge in MIDI Status Bar
+  const hasFootCtrl = matchedFootInputs.length > 0;
+  lastFootCtrlConnected = hasFootCtrl;
+  const footBadge = document.getElementById("footCtrlStatusBadge");
+  if (footBadge) {
+    footBadge.classList.toggle("hidden", !hasFootCtrl);
+    footBadge.textContent = "FootCtrl ✓";
+    footBadge.title = hasFootCtrl
+      ? `แป้นเหยียบเชื่อมต่อพร้อมใช้งาน: ${matchedFootInputs.map((p) => p.name).join(", ")}`
+      : "ยังไม่ได้เชื่อมต่อแป้นเหยียบไร้สาย";
   }
 }
 
-function updateOut() {
-  const id = document.getElementById("midiOutSelect").value;
-  S.selectedOut = id && S.midiAccess ? S.midiAccess.outputs.get(id) : null;
-  if (S.selectedOut && S.selectedOut.name) {
+function updateOut(isManual = false, sourceSelectId = "midiOutSelect") {
+  const srcEl = document.getElementById(sourceSelectId) || document.getElementById("midiOutSelect");
+  const id = srcEl ? srcEl.value : "";
+  const outSel = document.getElementById("midiOutSelect");
+  const outSelView = document.getElementById("midiOutSelectView");
+  if (outSel && outSel.value !== id) outSel.value = id;
+  if (outSelView && outSelView.value !== id) outSelView.value = id;
+
+  if (isManual === true) {
+    manualOutOverrideId = id;
+  }
+
+  const candidate = id && S.midiAccess ? S.midiAccess.outputs.get(id) : null;
+  S.selectedOut = isMidiPortConnected(candidate) ? candidate : null;
+  if (S.selectedOut && S.selectedOut.name && (isManual === true || !FOOT_CTRL_PORT_RE.test(S.selectedOut.name))) {
     S.midiConfig.lastOutName = S.selectedOut.name;
     saveMidiConfig();
   }
@@ -1999,11 +2151,17 @@ async function scanAe20BankRealTime() {
 
 
 function getMidiDiagnosticState() {
-  const outputs = S.midiAccess ? Array.from(S.midiAccess.outputs.values()).map((o) => o.name) : [];
-  const inputs = S.midiAccess ? Array.from(S.midiAccess.inputs.values()).map((i) => i.name) : [];
+  const outputs = S.midiAccess
+    ? Array.from(S.midiAccess.outputs.values()).filter(isMidiPortConnected).map((o) => o.name)
+    : [];
+  const inputs = S.midiAccess
+    ? Array.from(S.midiAccess.inputs.values()).filter(isMidiPortConnected).map((i) => i.name)
+    : [];
   return {
     supported: !!navigator.requestMIDIAccess,
     connected: !!S.selectedOut,
+    footCtrlConnected: !!lastFootCtrlConnected,
+    boundInputListenerCount: boundMidiInputs.size,
     sysexEnabled: !!sysexEnabled,
     portName: S.selectedOut ? S.selectedOut.name : "",
     outputs,

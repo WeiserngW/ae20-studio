@@ -683,9 +683,13 @@ function bindEvents() {
     };
   });
 
-  // MIDI Header Controls
-  document.getElementById("btnConnect").onclick = initMIDI;
-  document.getElementById("midiOutSelect").onchange = updateOut;
+  // MIDI Header & #view-midi Port Controls
+  document.getElementById("btnConnect").onclick = () => initMIDI(false);
+  document.getElementById("midiOutSelect").onchange = () => updateOut(true, "midiOutSelect");
+  const outSelView = document.getElementById("midiOutSelectView");
+  if (outSelView) {
+    outSelView.onchange = () => updateOut(true, "midiOutSelectView");
+  }
   document.getElementById("btnPanic").onclick = sendPanic;
 
   // Multiple Setlists Controls
@@ -830,7 +834,14 @@ function bindEvents() {
 
   // MIDI Settings Controls
   document.getElementById("midiInSelect").onchange = (e) => {
-    S.midiConfig.inputId = e.target.value;
+    const val = e.target.value;
+    S.midiConfig.inputId = val;
+    if (val === "__ALL__") {
+      S.midiConfig.lastInName = "";
+    } else {
+      const p = S.midiAccess?.inputs?.get(val);
+      if (p?.name) S.midiConfig.lastInName = p.name;
+    }
     saveMidiConfig();
   };
 

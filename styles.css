@@ -6379,6 +6379,29 @@ body.dark-stage .st-row {
 
 
 /* === PHASE 2: BREATH-REACTIVE PAD SWELL + BATTERY & BITE DRIFT WATCHDOG === */
+.footctrl-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  user-select: none;
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+}
+body.dark-stage .footctrl-status-pill {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+.footctrl-status-pill.hidden {
+  display: none !important;
+}
+
 .battery-watchdog-pill {
   display: inline-flex;
   align-items: center;

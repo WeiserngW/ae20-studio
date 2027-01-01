@@ -51,6 +51,7 @@
       <span id="midiDot" class="dot"></span>
       <span id="midiText">เชื่อมต่อ AE-20</span>
     </button>
+    <span id="footCtrlStatusBadge" class="footctrl-status-pill hidden" title="แป้นเหยียบไร้สายเชื่อมต่อพร้อมใช้งาน">FootCtrl ✓</span>
     <span id="ae20BatteryPill" class="battery-watchdog-pill hidden" title="ระดับแบตเตอรี่ AA Ni-MH ของ AE-20 (อัปเดตอัตโนมัติทุก 2 นาที)">🔋 --</span>
     <button type="button" id="biteDriftBadge" class="bite-drift-pill hidden" title="ตรวจพบ Bite Sensor ค้างจากศูนย์ขณะไม่ได้เป่า • ปล่อยปากแล้วตั้ง Bite Center บน AE-20 (แตะเพื่อซ่อน)">⚠️ Bite Drift</button>
     <button id="btnPerformMode" class="perform-launch-btn" title="เข้าสู่โหมดเล่นสดเต็มจอ (ไม่มีแถบด้านบน + มี Live Mixer วิ่งด้านล่าง)">🎤 Perform</button>
@@ -1289,6 +1290,14 @@
       <div style="display:flex; flex-direction:column; gap:18px;">
         <div class="panel">
           <div class="panel-title"><span>ตั้งค่าการรับ-ส่ง MIDI</span></div>
+
+          <div class="setting-row">
+            <label for="midiOutSelectView">อุปกรณ์ MIDI Output (เครื่องดนตรี AE-20)</label>
+            <select id="midiOutSelectView">
+              <option value="">-- เลือก MIDI Out --</option>
+            </select>
+            <small>ระบบเชื่อมต่อ AE-20 / Aerophone ให้อัตโนมัติ หรือเลือกพอร์ตอื่นเองได้ตลอดเวลา</small>
+          </div>
 
           <div class="setting-row">
             <label for="midiInSelect">อุปกรณ์ MIDI Input (แป้นเหยียบ)</label>
