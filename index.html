@@ -405,6 +405,10 @@
         <div id="performSpectrum" class="perf-spectrum" aria-hidden="true"></div>
 
         <div class="perf-hero-right">
+          <button type="button" id="btnPerfHeroTapBpm" class="bpm-pill perf-bpm-pill" title="แตะตามจังหวะเพลงเพื่อตั้ง BPM และซิงก์ Delay ของ AE-20">
+            <span class="bpm-dot" id="perfHeroBpmDot"></span>
+            <span id="perfHeroBpmLabel">Tap BPM</span>
+          </button>
           <span id="perfHeroBatteryPill" class="battery-watchdog-pill hidden" title="ระดับแบตเตอรี่ AE-20">🔋 --</span>
           <span id="perfHeroClock" class="perf-hero-clock">--:--</span>
           <button type="button" id="btnPerformHeroTheme" class="perf-hero-btn theme-btn" aria-label="สลับโหมดมืด / สว่าง" title="สลับโหมดมืด / สว่าง">🌙</button>
@@ -680,8 +684,13 @@
             <span class="sp-mini-icon" aria-hidden="true">🦶</span>
             <label for="stagePedalProfileSel" class="visually-hidden">โหมดโปรไฟล์แป้นเหยียบ</label>
             <select id="stagePedalProfileSel" class="sp-mini-prof-sel"></select>
+            <button type="button" id="btnStageStripTapBpm" class="bpm-pill sp-bpm-pill" title="แตะเคาะจังหวะ Tap Tempo บนจอได้เลย (หรือเหยียบ F เข้า Group 2 แล้วเหยียบ D)">
+              <span class="bpm-dot" id="stageStripBpmDot"></span>
+              <span id="stageStripBpmLabel">Tap BPM</span>
+            </button>
+            <button type="button" id="btnStageArmTapOnD" class="sp-arm-tap-btn" title="สลับให้ปุ่ม [D] กลายเป็นแป้นเคาะ Tap Tempo ชั่วคราว (พอหยุดเคาะ 3.8 วิ จะดีดกลับเป็น Solo Boost เอง)">⏱ เคาะด้วย [D]</button>
           </div>
-          <div id="stageLastStompPill" class="sp-last-stomp-pill" aria-live="off">🦶 พร้อมเหยียบ (ซ้าย: จังหวะ/FX • ขวา: ประสาน/โซโล่)</div>
+          <div id="stageLastStompPill" class="sp-last-stomp-pill" aria-live="off">🦶 พร้อมเหยียบ (ซ้าย: จังหวะ/Chimes • ขวา: ประสาน/โซโล่)</div>
           <div id="stageActiveFxPills" class="sp-active-fx-pills"></div>
         </div>
         <div id="stagePedalMiniCells" class="sp-mini-zones"></div>
@@ -1269,8 +1278,10 @@
           <button type="button" id="btnMvaveLearnExpr" class="sampler-mini-btn">🎯 Learn CC</button>
           <div class="mvave-expr-meter"><div id="mvaveExprMeterFill" class="mvave-expr-fill"></div></div>
         </div>
-        <div class="mvave-tip-pill" title="ตั้งในแอป CubeSuite ครั้งเดียว จะปลดล็อกทั้ง 6 ปุ่ม A–F แตะสั้น + เหยียบค้าง ครบ 12 คำสั่ง!">
-          💡 <strong>ทริกตั้ง CubeSuite 6 ปุ่ม (12 คำสั่งไม่ลั่นชนกัน):</strong> ในแอป <em>CubeSuite</em> เลือกโหมด <strong>Advanced Custom Control (A–F)</strong> → ตั้ง <strong>A–D = Momentary CC #20–#23</strong> และ <strong>E (A+B) = CC #24, F (C+D) = CC #25</strong> (กดส่ง 127 / ปล่อยส่ง 0) แล้วกด <em>🎯 สอนครบ 6 ปุ่ม (A→F)</em> ได้เลย!
+        <div class="mvave-tip-pill" title="ปลดล็อกปุ่ม E (A+B) และ F (C+D) บน Chocolate Plus ให้เหยียบ F แล้วเอาปุ่ม D เคาะ Tap Tempo ได้จริง!">
+          💡 <strong>วิธีปลดล็อกปุ่ม E &amp; F บน Chocolate Plus (เหยียบ F → เหยียบ D เคาะ Tap Tempo!):</strong> ในแอป <em>CubeSuite</em> โหมด <strong>Advanced custom control</strong> ตั้ง <strong>Max group count = 2</strong>:<br/>
+          • <strong>Current group = 1 (จอขึ้น 01 • เล่นสด):</strong> <code>A=CC#20, B=CC#21, C=CC#22, D=CC#23</code> (กด 127 / ปล่อย 0)<br/>
+          • <strong>Current group = 2 (จอขึ้น 02 • เหยียบ F [C+D] เพื่อเข้าโหมดนี้):</strong> <code>A=CC#24 (◀ Fav ก่อน), B=CC#25 (▶ Fav ถัดไป), C=CC#26 (🎹 Pad), <strong>D=CC#27 (⏱ เคาะ Tap Tempo!)</strong></code> — พอเคาะ Tempo เสร็จ เหยียบ <strong>E [A+B]</strong> กลับหน้า <code>01</code> เล่น Solo Boost ต่อได้เลย!
         </div>
       </div>
     </div>

@@ -114,7 +114,8 @@ const TOGGLE_ACTION_KEYS = new Set([
   "comboBoostThrow",
   "freezeChord",
   "toggleRotator",
-  "toggleAmbientPad"
+  "toggleAmbientPad",
+  "toggleTapTempoMode"
 ]);
 const SHARM_KEY_LABELS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 const PROFILE_ORDER = ["allrounder", "ewi_solo", "handsfree_gig", "party_show"];
@@ -125,12 +126,18 @@ let learningExprCc = false;
 let lastPedalStompText = "";
 let lastPedalStompTimer = null;
 let lastExprPct = -1;
+let tapTempoArmedOnD = false;
+let tapTempoAutoDisarmTimer = null;
+let activeHardwareGroup = 1; // 1 = CC #20-#23 (Main Live), 2 = CC #24-#27 (Group 2: Fav & Tap Tempo on [D])
 const switchHoldTimers = [null, null, null, null, null, null];
 const switchHoldFired = [false, false, false, false, false, false];
 const switchLastDownTs = [0, 0, 0, 0, 0, 0];
 
 bus.addEventListener("pedal:status-sync", () => {
   syncMvavePedalLeds();
+});
+bus.addEventListener("tempo:change", () => {
+  renderPerformPedalStatusHud(false);
 });
 
 function ensurePedalConfigShape() {
@@ -178,7 +185,55 @@ function ensurePedalConfigShape() {
     if (!Number.isFinite(cfg.exprPedal.max)) cfg.exprPedal.max = 127;
   }
   if (cfg.showStagePedalStrip === undefined) cfg.showStagePedalStrip = true;
+
+  // Auto-migrate legacy v95-v100 [B] Wind Chimes layout -> [B] Tap = Chimes Down (↘), Hold = Chimes Up (↗)
+  if (!cfg._chimeDownTapMigrated) {
+    cfg._chimeDownTapMigrated = true;
+    if (cfg.pedalSlots[1] === "sfxWindChimes" && cfg.pedalHoldSlots[0] === "sfxWindChimesDown") {
+      cfg.pedalHoldSlots[0] = "sfxCymbalSwell";
+      cfg.pedalSlots[1] = "sfxWindChimesDown";
+      cfg.pedalHoldSlots[1] = "sfxWindChimes";
+    } else if (cfg.pedalSlots[1] === "sfxWindChimes" && cfg.pedalHoldSlots[1] === "sfxCymbalSwell") {
+      cfg.pedalSlots[1] = "sfxWindChimesDown";
+      cfg.pedalHoldSlots[1] = "sfxWindChimes";
+    }
+    if (cfg.pedalHoldSlots[5] === "nextProfile") {
+      cfg.pedalHoldSlots[5] = "toggleTapTempoMode";
+    }
+  }
   return cfg;
+}
+
+function scheduleTapTempoAutoDisarm(delayMs = 3800) {
+  if (tapTempoAutoDisarmTimer) clearTimeout(tapTempoAutoDisarmTimer);
+  tapTempoAutoDisarmTimer = setTimeout(() => {
+    if (!tapTempoArmedOnD) return;
+    tapTempoArmedOnD = false;
+    tapTempoAutoDisarmTimer = null;
+    renderOnStagePedalStrip();
+    showToast(`⏱ ล็อกจังหวะ${S.activeBpm ? ` ${S.activeBpm} BPM` : ""} แล้ว • ปุ่ม [D] กลับเป็นโหมดโซโล่ปกติ`);
+  }, delayMs);
+}
+
+function setTapTempoModeOnD(active, silent = false) {
+  tapTempoArmedOnD = !!active;
+  if (tapTempoAutoDisarmTimer) {
+    clearTimeout(tapTempoAutoDisarmTimer);
+    tapTempoAutoDisarmTimer = null;
+  }
+  if (tapTempoArmedOnD) {
+    S.tapTimes = [];
+    scheduleTapTempoAutoDisarm(6500);
+    if (!silent) showToast("⏱ เปิดโหมด Tap Tempo ที่ปุ่ม [D]! เหยียบ [D] ตามจังหวะได้เลย (หยุดเคาะ 3.8 วิ กลับโหมดปกติเอง)");
+  } else if (!silent) {
+    showToast("⏱ ปิดโหมดเคาะที่ [D] • ปุ่ม [D] กลับเป็นโหมดปกติแล้ว");
+  }
+  renderOnStagePedalStrip();
+  return tapTempoArmedOnD;
+}
+
+function toggleTapTempoModeOnD() {
+  return setTapTempoModeOnD(!tapTempoArmedOnD, false);
 }
 
 function isMvaveCc2025PresetActive(cfg = S.midiConfig) {
@@ -267,6 +322,7 @@ function isActionLatchedOn(actKey) {
   if (actKey === "freezeChord") return !!ewiProState?.frozen;
   if (actKey === "toggleRotator") return !!ewiProState?.rotatorOn;
   if (actKey === "toggleAmbientPad") return !!apadActiveKey;
+  if (actKey === "toggleTapTempoMode") return !!tapTempoArmedOnD;
   return false;
 }
 
@@ -296,6 +352,22 @@ function isToggleAction(actKey) {
 
 function getActiveLatchedEffects() {
   const active = [];
+  if (tapTempoArmedOnD) {
+    active.push({
+      key: "toggleTapTempoMode",
+      tone: "emerald",
+      label: `⏱ TAP ที่ [D]${S.activeBpm ? ` (${S.activeBpm} BPM)` : ""}`,
+      offFn: () => setTapTempoModeOnD(false, false)
+    });
+  }
+  if (activeHardwareGroup === 2) {
+    active.push({
+      key: "hwGroup2",
+      tone: "purple",
+      label: `🦶 G02 • เหยียบ [D]=Tap${S.activeBpm ? ` ${S.activeBpm}` : ""}`,
+      offFn: () => { activeHardwareGroup = 1; renderPerformPedalStatusHud(false); }
+    });
+  }
   if (smartHarmState?.mode && smartHarmState.mode !== "off") {
     const kName = SHARM_KEY_LABELS[smartHarmState.keyRoot ?? 0] || "C";
     active.push({
@@ -520,9 +592,21 @@ function renderOnStagePedalStrip() {
     profSel.value = cfg.activePedalProfile;
   }
 
+  const armDButton = document.getElementById("btnStageArmTapOnD");
+  if (armDButton) {
+    armDButton.classList.toggle("active", tapTempoArmedOnD);
+    armDButton.setAttribute("aria-pressed", tapTempoArmedOnD ? "true" : "false");
+    armDButton.textContent = tapTempoArmedOnD ? "⏱ เหยียบ [D] เคาะเลย!" : "⏱ เคาะด้วย [D]";
+    if (!armDButton.dataset.bound) {
+      armDButton.dataset.bound = "1";
+      armDButton.onclick = () => toggleTapTempoModeOnD();
+    }
+  }
+
   const buildMiniSwitch = (i) => {
-    const tapMeta = getActionMeta(cfg.pedalSlots[i]);
-    const holdKey = cfg.pedalHoldSlots[i];
+    const isDArmedForTap = i === 3 && tapTempoArmedOnD;
+    const tapMeta = isDArmedForTap ? getActionMeta("tapTempoPedal") : getActionMeta(cfg.pedalSlots[i]);
+    const holdKey = isDArmedForTap ? "none" : cfg.pedalHoldSlots[i];
     const holdMeta = holdKey && holdKey !== "none" ? getActionMeta(holdKey) : null;
     const isCombo = i >= 4;
     const isEdgeAnchor = i === 0 || i === 3;
@@ -531,11 +615,14 @@ function renderOnStagePedalStrip() {
     btn.type = "button";
     btn.className = "sp-mini-switch"
       + (isCombo ? " sp-mini-combo" : "")
-      + (isEdgeAnchor ? " sp-edge-anchor" : "");
+      + (isEdgeAnchor ? " sp-edge-anchor" : "")
+      + (isDArmedForTap ? " sp-tap-armed" : "");
     btn.dataset.pslot = String(i);
-    btn.title = holdMeta
-      ? `[${PEDAL_LABELS[i]} • ${PEDAL_ROLE_HINTS[i]}] แตะสั้น: ${tapMeta.shortLabel} • กดค้าง: ${holdMeta.shortLabel}`
-      : `[${PEDAL_LABELS[i]} • ${PEDAL_ROLE_HINTS[i]}] ${tapMeta.shortLabel}`;
+    btn.title = isDArmedForTap
+      ? "[D] โหมดเคาะจังหวะ Tap Tempo ทำงานอยู่! เหยียบ [D] ตามจังหวะได้เลย (หยุดเคาะ 3.8 วิ จะกลับเป็นโหมดปกติ)"
+      : holdMeta
+        ? `[${PEDAL_LABELS[i]} • ${PEDAL_ROLE_HINTS[i]}] แตะสั้น: ${tapMeta.shortLabel} • กดค้าง: ${holdMeta.shortLabel}`
+        : `[${PEDAL_LABELS[i]} • ${PEDAL_ROLE_HINTS[i]}] ${tapMeta.shortLabel}`;
     btn.innerHTML = `
       <div class="sp-sw-top">
         <span class="sp-sw-id">
@@ -543,12 +630,23 @@ function renderOnStagePedalStrip() {
           <span class="sp-mini-let">${PEDAL_MINI_LABELS[i]}</span>
           ${isEdgeAnchor ? `<span class="sp-edge-star" title="ปุ่มขอบตัวเครื่อง เหยียบง่ายไม่ต้องก้มมอง">★</span>` : ""}
         </span>
-        <span class="sp-state-pill" data-pstate="1">OFF</span>
+        <span class="sp-state-pill" data-pstate="1">${isDArmedForTap ? "TAP!" : "OFF"}</span>
       </div>
-      <div class="sp-mini-tap">${tapMeta.shortLabel}</div>
-      ${holdMeta ? `<div class="sp-mini-hold" data-phold="1">ค้าง: ${holdMeta.shortLabel}</div>` : `<div class="sp-mini-hold sp-hold-empty">—</div>`}
+      <div class="sp-mini-tap">${isDArmedForTap ? `⏱ เคาะ BPM!${S.activeBpm ? ` (${S.activeBpm})` : ""}` : tapMeta.shortLabel}</div>
+      ${isDArmedForTap
+        ? `<div class="sp-mini-hold hold-active">หยุด 3.8 วิ → คืนค่าเดิม</div>`
+        : holdMeta
+          ? `<div class="sp-mini-hold" data-phold="1">ค้าง: ${holdMeta.shortLabel}</div>`
+          : `<div class="sp-mini-hold sp-hold-empty">—</div>`}
     `;
     btn.onclick = () => {
+      if (isDArmedForTap) {
+        handleTapTempo();
+        scheduleTapTempoAutoDisarm(3800);
+        recordPedalStompFeedback(3, "tapTempoPedal", "แตะ");
+        flashPedalSlotUI(3, true);
+        return;
+      }
       executeMappedAction(tapMeta.key);
       recordPedalStompFeedback(i, tapMeta.key, "แตะ");
       flashPedalSlotUI(i, true);
@@ -1242,6 +1340,38 @@ function handleMidiInputMessage(port, event) {
 
   const now = Date.now();
 
+  // 2B. Native M-VAVE CubeSuite Group 2 Support (Max group count = 2: F [C+D] -> Group 02 -> CC #24-#27):
+  // • Group 02 [A] = CC#24 (Slot E: Fav Prev), [B] = CC#25 (Slot F: Fav Next)
+  // • Group 02 [C] = CC#26 (Ambient Pad / Hold: Panic)
+  // • Group 02 [D] = CC#27 -> 0ms Instant Tap Tempo! (Press F -> Stomp D to tap BPM -> Press E back to Group 01!)
+  if (msg.type === "cc" && isMvaveCc2025PresetActive(cfg)) {
+    if (msg.number >= 20 && msg.number <= 23 && msg.value >= 64 && activeHardwareGroup !== 1) {
+      activeHardwareGroup = 1;
+      renderPerformPedalStatusHud(false);
+    } else if (msg.number >= 24 && msg.number <= 27 && msg.value >= 64 && activeHardwareGroup !== 2) {
+      activeHardwareGroup = 2;
+      renderPerformPedalStatusHud(false);
+    }
+    if (msg.number === 27) {
+      if (msg.value >= 64 && now - (lastTriggerTime.g2_tap_d || 0) >= 90) {
+        lastTriggerTime.g2_tap_d = now;
+        handleTapTempo();
+        recordPedalStompFeedback(3, "tapTempoPedal", "แตะ");
+        flashPedalSlotUI(3, true);
+      }
+      return;
+    }
+    if (msg.number === 26) {
+      if (msg.value >= 64 && now - (lastTriggerTime.g2_pad_c || 0) >= 180) {
+        lastTriggerTime.g2_pad_c = now;
+        executeMappedAction("toggleAmbientPad");
+        recordPedalStompFeedback(2, "toggleAmbientPad", "แตะ");
+        flashPedalSlotUI(2, true);
+      }
+      return;
+    }
+  }
+
   // 3. M-VAVE 6-Switch Physical Engine (A, B, C, D + E [A+B] + F [C+D], 12 Tap/Hold Commands!)
   let handledByPedalBoard = false;
   for (let i = 0; i < 6; i++) {
@@ -1251,6 +1381,22 @@ function handleMidiInputMessage(port, event) {
     if (!cfg.omniMode && sw.channel !== msg.channel) continue;
 
     handledByPedalBoard = true;
+
+    // Temporary Tap-Tempo Mode Armed on Switch [D] (i === 3): 0ms instant BPM tap + 3.8s auto-return!
+    if (i === 3 && tapTempoArmedOnD) {
+      if (msg.type === "cc" && cfg.ccTriggerMode === "high" && msg.value < 64) {
+        flashPedalSlotUI(3, false);
+        break;
+      }
+      if (now - (lastTriggerTime.armed_tap_d || 0) >= 90) {
+        lastTriggerTime.armed_tap_d = now;
+        handleTapTempo();
+        scheduleTapTempoAutoDisarm(3800);
+        recordPedalStompFeedback(3, "tapTempoPedal", "แตะ");
+        flashPedalSlotUI(3, true);
+      }
+      break;
+    }
     const tapKey = cfg.pedalSlots[i] || "none";
     const holdKey = cfg.pedalHoldSlots[i] || "none";
     const tapMeta = getActionMeta(tapKey);
@@ -1449,6 +1595,8 @@ function executeMappedAction(actionKey) {
     cyclePedalProfile(-1);
   } else if (actionKey === "tapTempoPedal") {
     handleTapTempo();
+  } else if (actionKey === "toggleTapTempoMode") {
+    toggleTapTempoModeOnD();
   } else if (actionKey === "nextSong") {
     stepNext();
   } else if (actionKey === "prevSong") {
@@ -2345,4 +2493,4 @@ function setMidiClockBpm(bpm) {
   }
 }
 
-export { applyMvaveChocolatePlusPreset, applyPedalProfile, captureLiveAe20ToFavorite, cyclePedalProfile, enableAe20LiveSync, executeMappedAction, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, handleMidiInputMessage, initMIDI, isMvaveCc2025PresetActive, liveAe20State, midiClockState, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, renderOnStagePedalStrip, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, sleepMs, startAe20BatteryWatchdog, startMidiClockOut, stopMidiClockOut, sysexEnabled, updateBreathTelemetry, updateOut };
+export { applyMvaveChocolatePlusPreset, applyPedalProfile, captureLiveAe20ToFavorite, cyclePedalProfile, enableAe20LiveSync, executeMappedAction, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, handleMidiInputMessage, initMIDI, isMvaveCc2025PresetActive, liveAe20State, midiClockState, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, renderOnStagePedalStrip, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, setTapTempoModeOnD, sleepMs, startAe20BatteryWatchdog, startMidiClockOut, stopMidiClockOut, sysexEnabled, toggleTapTempoModeOnD, updateBreathTelemetry, updateOut };

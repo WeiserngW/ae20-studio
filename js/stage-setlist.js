@@ -175,13 +175,31 @@ function buildSceneOptionsHtml(selectedRef) {
   return html;
 }
 
+function syncAllTapBpmLabels(text) {
+  ["heroBpmLabel", "perfHeroBpmLabel", "stageStripBpmLabel"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  });
+}
+
+function pulseAllTapBpmDots(holdMs = 115) {
+  ["bpmDot", "perfHeroBpmDot", "stageStripBpmDot"].forEach((id) => {
+    const dot = document.getElementById(id);
+    if (!dot) return;
+    dot.classList.add("flash");
+    setTimeout(() => dot.classList.remove("flash"), holdMs);
+  });
+}
+
 function stopVisualBpm() {
   if (S.bpmTimer) {
     clearInterval(S.bpmTimer);
     S.bpmTimer = null;
   }
-  const dot = document.getElementById("bpmDot");
-  if (dot) dot.classList.remove("flash");
+  ["bpmDot", "perfHeroBpmDot", "stageStripBpmDot"].forEach((id) => {
+    const dot = document.getElementById(id);
+    if (dot) dot.classList.remove("flash");
+  });
 }
 
 function startVisualBpm(bpm) {
@@ -189,30 +207,33 @@ function startVisualBpm(bpm) {
   const cleanBpm = Math.max(40, Math.min(240, Math.round(Number(bpm) || 0)));
   if (!cleanBpm) {
     S.activeBpm = 0;
-    document.getElementById("heroBpmLabel").textContent = "Tap BPM";
+    syncAllTapBpmLabels("Tap BPM");
     return;
   }
   S.activeBpm = cleanBpm;
   setMidiClockBpm(cleanBpm);
-  document.getElementById("heroBpmLabel").textContent = `${cleanBpm} BPM`;
-  const dot = document.getElementById("bpmDot");
+  // Auto-start 24-PPQN MIDI Clock Out when AE-20 is connected so Delay locks to tapped tempo effortlessly
+  if (S.selectedOut && !midiClockState.enabled) {
+    startMidiClockOut(cleanBpm);
+  }
+  syncAllTapBpmLabels(`${cleanBpm} BPM`);
   const intervalMs = Math.round(60000 / cleanBpm);
-  const pulse = () => {
-    if (!dot) return;
-    dot.classList.add("flash");
-    setTimeout(() => dot.classList.remove("flash"), Math.min(130, intervalMs * 0.35));
-  };
+  const holdMs = Math.min(130, Math.round(intervalMs * 0.35));
+  const pulse = () => pulseAllTapBpmDots(holdMs);
   pulse();
   S.bpmTimer = setInterval(pulse, intervalMs);
+  bus.dispatchEvent(new CustomEvent("tempo:change", { detail: { bpm: cleanBpm } }));
 }
 
 function handleTapTempo() {
   const now = performance.now();
-  if (S.tapTimes.length && now - S.tapTimes[S.tapTimes.length - 1] > 2000) {
+  if (S.tapTimes.length && now - S.tapTimes[S.tapTimes.length - 1] > 2200) {
     S.tapTimes = [];
   }
   S.tapTimes.push(now);
   if (S.tapTimes.length > 5) S.tapTimes.shift();
+
+  pulseAllTapBpmDots(110);
 
   if (S.tapTimes.length >= 2) {
     let sum = 0;
@@ -221,11 +242,10 @@ function handleTapTempo() {
     const bpm = Math.round(60000 / avgMs);
     if (bpm >= 40 && bpm <= 240) {
       startVisualBpm(bpm);
+      showToast(`⏱ Tap Tempo → ${bpm} BPM${S.selectedOut ? " (ซิงก์ Clock เข้า AE-20 แล้ว)" : ""}`);
     }
-  } else if (S.activeBpm > 0) {
-    // Single tap while running stops visual flash
-    stopVisualBpm();
-    document.getElementById("heroBpmLabel").textContent = `${S.activeBpm} BPM (หยุด)`;
+  } else {
+    syncAllTapBpmLabels(S.activeBpm > 0 ? `Tap 1 (${S.activeBpm})` : "Tap 1...");
   }
 }
 
@@ -755,8 +775,12 @@ function bindEvents() {
     showToast(`ส่งคำสั่ง ${sc.slotLabel} (${sc.name}) ซ้ำแล้ว`);
   };
 
-  // Visual Tap Tempo BPM
+  // Visual Tap Tempo BPM (Stage Setlist + Perform Hero + On-Stage Pedal Strip)
   document.getElementById("btnTapTempo").onclick = handleTapTempo;
+  const perfBpmBtn = document.getElementById("btnPerfHeroTapBpm");
+  if (perfBpmBtn) perfBpmBtn.onclick = handleTapTempo;
+  const stripBpmBtn = document.getElementById("btnStageStripTapBpm");
+  if (stripBpmBtn) stripBpmBtn.onclick = handleTapTempo;
 
   // Quick Add Section button on Stage Hero
   document.getElementById("btnQuickAddSection").onclick = () => {

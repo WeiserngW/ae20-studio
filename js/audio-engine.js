@@ -340,16 +340,21 @@ function initAmbientPadSynth() {
     }
   });
 
-  // ✨ Realistic Metallic Mark Tree / Wind Chimes Synth + Lush 3.8s Stereo Hall Reverb
+  // ✨ Realistic Metallic Mark Tree / Wind Chimes Synth + Lush 3.8s Hall Reverb + Tight 0.48s Percussion Room
   let chimeReverbNode = null;
+  let tightRoomReverbNode = null;
   let chimeWetGain = null;
+  let tightRoomWetGain = null;
   let chimeDryGain = null;
 
   async function ensureChimeReverb() {
     await ensureApadAudio();
     if (chimeReverbNode) return;
     const sr = apadCtx.sampleRate;
-    const duration = 3.8; // 3.8s lush concert hall tail
+    const outDest = apadCtx._masterOut || apadCtx.destination;
+
+    // 1. Lush 3.8s Concert Hall Convolver (for Wind Chimes, Cymbal Swell, Harp)
+    const duration = 3.8;
     const len = Math.floor(sr * duration);
     const impulse = apadCtx.createBuffer(2, len, sr);
     for (let ch = 0; ch < 2; ch++) {
@@ -357,7 +362,7 @@ function initAmbientPadSynth() {
       let lp = 0;
       for (let i = 0; i < len; i++) {
         const t = i / len;
-        const env = Math.pow(1 - t, 2.4); // smooth exponential hall decay
+        const env = Math.pow(1 - t, 2.4);
         const white = (Math.random() * 2 - 1);
         lp = lp * 0.65 + white * 0.35;
         data[i] = lp * env;
@@ -366,15 +371,37 @@ function initAmbientPadSynth() {
     chimeReverbNode = apadCtx.createConvolver();
     chimeReverbNode.buffer = impulse;
 
-    const outDest = apadCtx._masterOut || apadCtx.destination;
+    // 2. Tight 0.48s Studio Room Convolver (for crisp rhythmic Tambourine without long muddy tail!)
+    const tightDur = 0.48;
+    const tightLen = Math.floor(sr * tightDur);
+    const tightImpulse = apadCtx.createBuffer(2, tightLen, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const tData = tightImpulse.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < tightLen; i++) {
+        const t = i / tightLen;
+        const env = Math.pow(1 - t, 3.8); // fast, punchy studio room decay
+        const white = (Math.random() * 2 - 1);
+        lp = lp * 0.52 + white * 0.48;
+        tData[i] = lp * env;
+      }
+    }
+    tightRoomReverbNode = apadCtx.createConvolver();
+    tightRoomReverbNode.buffer = tightImpulse;
+
     chimeWetGain = apadCtx.createGain();
-    chimeWetGain.gain.value = 1.25; // lush shimmering hall wash
+    chimeWetGain.gain.value = 1.25;
+
+    tightRoomWetGain = apadCtx.createGain();
+    tightRoomWetGain.gain.value = 0.72;
 
     chimeDryGain = apadCtx.createGain();
     chimeDryGain.gain.value = 0.78;
 
     chimeReverbNode.connect(chimeWetGain);
     chimeWetGain.connect(outDest);
+    tightRoomReverbNode.connect(tightRoomWetGain);
+    tightRoomWetGain.connect(outDest);
     chimeDryGain.connect(outDest);
   }
 
@@ -564,7 +591,7 @@ function initAmbientPadSynth() {
     { id: "preset_cheer",           icon: "🎉", name: "เย่! Cheer",  url: "./samples/04-crowd-cheer.m4a",          loop: false, reverb: false },
     { id: "preset_rimshot",         icon: "🥁", name: "ตึ่งโป๊ะ!",    url: "./samples/05-rimshot.m4a",              loop: false, reverb: false },
     { id: "preset_drumroll",        icon: "🪘", name: "Drum Roll",   url: "./samples/06-drum-roll.m4a",            loop: false, reverb: false },
-    { id: "preset_tambourine",      icon: "🪇", name: "Tambourine",  url: "./samples/08-tambourine.m4a",           loop: false, reverb: true  },
+    { id: "preset_tambourine",      icon: "🪇", name: "Tambourine",  url: "./samples/08-tambourine.m4a",           loop: false, reverb: true, reverbMode: "tight", reverbSend: 0.18 },
     { id: "preset_cymbal",          icon: "🌊", name: "Cymbal Swell",url: "./samples/02-cymbal-swell.m4a",         loop: false, reverb: true  },
     { id: "preset_subdrop",         icon: "💥", name: "Sub Drop",    url: "./samples/04-sub-drop.m4a",             loop: false, reverb: false },
     { id: "preset_harp",            icon: "🎻", name: "Harp Gliss",  url: "./samples/05-harp-gliss.m4a",           loop: false, reverb: true  },
@@ -742,12 +769,13 @@ function initAmbientPadSynth() {
 
       src.connect(voiceGain);
       voiceGain.connect(samplerMasterGain);
-      // Optional Hall Reverb Send
-      if (samplerReverbOn && entry.reverb !== false && chimeReverbNode) {
+      // Optional Reverb Send (Tight 0.48s Room for Tambourine vs Lush 3.8s Hall for Chimes/Cymbal)
+      const targetRevNode = entry.reverbMode === "tight" ? tightRoomReverbNode : chimeReverbNode;
+      if (samplerReverbOn && entry.reverb !== false && targetRevNode) {
         const sendG = apadCtx.createGain();
-        sendG.gain.value = 0.42;
+        sendG.gain.value = typeof entry.reverbSend === "number" ? entry.reverbSend : 0.42;
         voiceGain.connect(sendG);
-        sendG.connect(chimeReverbNode);
+        sendG.connect(targetRevNode);
       }
 
       const voiceObj = { src, gain: voiceGain, isLoop: !!entry.loop, endTimer: null };

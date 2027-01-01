@@ -90,26 +90,26 @@ const PEDAL_PROFILES = {
   allrounder: {
     id: "allrounder",
     name: "🎷 All-Rounder (ตัวหลักขึ้นเวที)",
-    tap:  ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "soloBoost", "favPrev", "favNext"],
-    hold: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow", "toggleAmbientPad", "nextProfile"]
+    tap:  ["sfxTambourine", "sfxWindChimesDown", "toggleSmartHarm", "soloBoost", "favPrev", "favNext"],
+    hold: ["sfxCymbalSwell", "sfxWindChimes", "freezeChord", "reverbThrow", "toggleAmbientPad", "toggleTapTempoMode"]
   },
   ewi_solo: {
     id: "ewi_solo",
     name: "🚀 EWI Virtuoso (โซโล่เทพ Brecker)",
     tap:  ["freezeChord", "toggleRotator", "toggleSmartHarm", "soloBoost", "toggleAmbientPad", "favNext"],
-    hold: ["sfxWindChimesDown", "sfxWindChimes", "favPrev", "reverbThrow", "prevProfile", "nextProfile"]
+    hold: ["sfxWindChimesDown", "sfxWindChimes", "favPrev", "reverbThrow", "prevProfile", "toggleTapTempoMode"]
   },
   handsfree_gig: {
     id: "handsfree_gig",
     name: "📋 Hands-Free Gig (เลื่อนเสียง/เพลง)",
     tap:  ["favPrev", "favNext", "toggleSmartHarm", "comboBoostThrow", "prevSong", "nextSong"],
-    hold: ["sfxTambourine", "sfxWindChimes", "freezeChord", "tapTempoPedal", "prevProfile", "nextProfile"]
+    hold: ["sfxTambourine", "sfxWindChimesDown", "freezeChord", "tapTempoPedal", "prevProfile", "toggleTapTempoMode"]
   },
   party_show: {
     id: "party_show",
     name: "🎉 Party & Showman (เอนเตอร์เทน)",
-    tap:  ["sfxTambourine", "sfxWindChimes", "sfxAirhorn", "sfxRimshot", "favPrev", "favNext"],
-    hold: ["sfxDrumRoll", "sfxCymbalSwell", "sfxCheer", "sfxApplause", "panic", "nextProfile"]
+    tap:  ["sfxTambourine", "sfxWindChimesDown", "sfxAirhorn", "sfxRimshot", "favPrev", "favNext"],
+    hold: ["sfxDrumRoll", "sfxWindChimes", "sfxCheer", "sfxApplause", "panic", "toggleTapTempoMode"]
   }
 };
 
@@ -129,8 +129,8 @@ const DEFAULT_MIDI_CONFIG = {
     { type: "cc", channel: 1, number: 24 },
     { type: "cc", channel: 1, number: 25 }
   ],
-  pedalSlots: ["sfxTambourine", "sfxWindChimes", "toggleSmartHarm", "soloBoost", "favPrev", "favNext"],
-  pedalHoldSlots: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow", "toggleAmbientPad", "nextProfile"],
+  pedalSlots: ["sfxTambourine", "sfxWindChimesDown", "toggleSmartHarm", "soloBoost", "favPrev", "favNext"],
+  pedalHoldSlots: ["sfxCymbalSwell", "sfxWindChimes", "freezeChord", "reverbThrow", "toggleAmbientPad", "toggleTapTempoMode"],
   exprPedal: {
     cc: 11,
     min: 0,
@@ -178,7 +178,8 @@ const MAPPING_ACTIONS = [
   { key: "favNext", shortLabel: "▶ Fav ถัดไป", debounceMs: 180, title: "▶ เลื่อนช่อง Favorite ถัดไป", desc: "เปลี่ยนไปยังช่องเสียงถัดไปในหน้า Favorite ปัจจุบันทันที" },
   { key: "nextProfile", shortLabel: "🔄 สลับโหมดแป้น", debounceMs: 220, title: "🔄 สลับโหมดแป้นเหยียบถัดไป (Cycle Profile)", desc: "วนสลับโหมดแป้นเหยียบ All-Rounder → EWI Virtuoso → Hands-Free → Party & Showman" },
   { key: "prevProfile", shortLabel: "🔄 โหมดแป้นก่อน", debounceMs: 220, title: "🔄 ย้อนกลับโหมดแป้นเหยียบก่อนหน้า", desc: "ย้อนกลับไปยังโหมดโปรไฟล์แป้นเหยียบก่อนหน้า" },
-  { key: "tapTempoPedal", shortLabel: "⏱ Tap BPM", instantTap: true, debounceMs: 120, title: "⏱ เหยียบ Tap Tempo (ซิงก์จังหวะสด)", desc: "เหยียบตามจังหวะกลองเพื่อตั้ง BPM และซิงก์ MIDI Clock Delay ของ AE-20" },
+  { key: "tapTempoPedal", shortLabel: "⏱ Tap BPM", instantTap: true, debounceMs: 90, title: "⏱ เหยียบ Tap Tempo (ซิงก์จังหวะสด)", desc: "เหยียบตามจังหวะกลองเพื่อตั้ง BPM และซิงก์ MIDI Clock Delay เข้า AE-20 อัตโนมัติ" },
+  { key: "toggleTapTempoMode", shortLabel: "⏱ โหมดเคาะที่ [D]", debounceMs: 180, title: "⏱ เปิด/ปิดโหมดใช้ปุ่ม [D] เคาะ Tap Tempo", desc: "เปลี่ยนปุ่ม [D] เป็นแป้นเคาะจังหวะ BPM ชั่วคราว (พอหยุดเคาะ 3.8 วินาที ปุ่ม [D] จะกลับเป็น Solo Boost ให้อัตโนมัติ!)" },
   { key: "nextSong", shortLabel: "▶ Next Song", debounceMs: 240, title: "Next Song / Section (ท่อน/เพลงถัดไป)", desc: "เลื่อนไปยังท่อนหรือเพลงถัดไปในเซ็ตลิสต์และส่ง PC เข้า AE-20 ทันที" },
   { key: "prevSong", shortLabel: "◀ Prev Song", debounceMs: 240, title: "Prev Song / Section (ท่อน/เพลงก่อนหน้า)", desc: "ย้อนกลับไปยังท่อนหรือเพลงก่อนหน้าและส่ง PC เข้า AE-20 ทันที" },
   { key: "panic", shortLabel: "🔇 Panic", debounceMs: 180, title: "Panic (หยุดเสียงค้างทั้งหมด)", desc: "ส่ง All Notes Off (CC#123) ทุก Channel เพื่อหยุดเสียงค้าง" },

@@ -7482,6 +7482,41 @@ body:not(.dark-stage) .sp-last-stomp-pill {
   color: #fbbf24;
   border: 1px solid rgba(245, 158, 11, 0.38);
 }
+.perf-bpm-pill,
+.sp-bpm-pill {
+  min-block-size: 28px !important;
+  padding: 2px 9px !important;
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  border-radius: 999px !important;
+  cursor: pointer;
+}
+.sp-arm-tap-btn {
+  min-block-size: 28px !important;
+  padding: 2px 9px !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  border-radius: 999px !important;
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  cursor: pointer;
+}
+body:not(.dark-stage) .sp-arm-tap-btn {
+  color: #065f46;
+  background: rgba(16, 185, 129, 0.15);
+}
+.sp-arm-tap-btn.active {
+  background: #10b981 !important;
+  color: #052e16 !important;
+  border-color: #34d399 !important;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.6);
+}
+.sp-mini-switch.sp-tap-armed {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.34), rgba(6, 95, 70, 0.38)) !important;
+  border-color: #34d399 !important;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.5);
+}
 body:not(.dark-stage) .sp-mini-prof-sel {
   color: #92400e;
   background: rgba(217, 119, 6, 0.12);
