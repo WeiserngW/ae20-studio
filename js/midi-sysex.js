@@ -1,7 +1,7 @@
 // AE-20 Live Stage & Studio Suite — Module: js/midi-sysex.js
 import { S, bus } from "./state.js";
-import { applyChordVoicing, applySuperKnobMorph, applyTranspose, detectS1S2FromCc, getSongSections, handleTapTempo, hudState, liveSculptState, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, renderMiniHud, renderTransposeUI, resolveSceneRef, sendSculptCc, setPedalReverbThrow, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, togglePedalComboBoostThrow, togglePedalReverbThrow, togglePedalSoloBoost, updateLiveBendDisplay, updateLiveNoteDisplay } from "./stage-setlist.js";
-import { FACTORY_PRESETS, clampMidi7, fitFavoriteGridToViewport, getActiveFavPage, onEditorAssignSysEx, onEditorCommonSysEx, onEditorPartRxSysEx, onEditorPartSysEx, populateUserNumDropdown, renderAllScenes, renderEditorPartsUI, renderFavorites, saveFavoritesState, saveUserSceneNames, scheduleAutoEditorSync, stepFavoriteSlot, userSceneNames } from "./library-editor.js";
+import { applyChordVoicing, applySuperKnobMorph, applyTranspose, detectS1S2FromCc, getSongSections, handleTapTempo, hudState, liveSculptState, onBreathBiteSysEx, onEditorMasterFxSysEx, onEditorPartEqSysEx, renderMiniHud, renderSetlist, renderTransposeUI, resolveSceneRef, sendSculptCc, setPedalReverbThrow, stepNext, stepPrev, syncHudFromSetupSwitch, syncMiniHudScene, syncTransposeFromAe20, togglePedalComboBoostThrow, togglePedalReverbThrow, togglePedalSoloBoost, updateLiveBendDisplay, updateLiveNoteDisplay } from "./stage-setlist.js";
+import { FACTORY_PRESETS, clampMidi7, fitFavoriteGridToViewport, getActiveFavPage, onEditorAssignSysEx, onEditorCommonSysEx, onEditorPartRxSysEx, onEditorPartSysEx, populateUserNumDropdown, renderAllScenes, renderEditorPartsUI, renderFavorites, renderLibrary, saveFavoritesState, saveUserSceneNames, scheduleAutoEditorSync, stepFavoriteSlot, syncU05MidiMode, userSceneNames } from "./library-editor.js";
 import { MAPPING_ACTIONS, PEDAL_PROFILES, getActiveSetlist, lastTriggerTime, saveMidiConfig, showToast } from "./state.js";
 import { apadActiveKey, ewiProState, onEwiRotatorNote, onSmartHarmonizerNote, setAmbientPadVolumeNorm, smartHarmState, toggleAmbientPadPedal, toggleEwiFreeze, toggleRotatorPedal, toggleSmartHarmPedal, triggerStageSampleById } from "./audio-engine.js";
 // ============================================================================
@@ -172,10 +172,87 @@ function ensurePedalConfigShape() {
   }
 
   if (!cfg.exprPedal || typeof cfg.exprPedal !== "object") {
-    cfg.exprPedal = { cc: 11, target: "off" };
+    cfg.exprPedal = { cc: 11, min: 0, max: 127, target: "off" };
+  } else {
+    if (!Number.isFinite(cfg.exprPedal.min)) cfg.exprPedal.min = 0;
+    if (!Number.isFinite(cfg.exprPedal.max)) cfg.exprPedal.max = 127;
   }
   if (cfg.showStagePedalStrip === undefined) cfg.showStagePedalStrip = true;
   return cfg;
+}
+
+function isMvaveCc2025PresetActive(cfg = S.midiConfig) {
+  if (!cfg || !Array.isArray(cfg.pedalSwitchMaps) || cfg.pedalSwitchMaps.length < 6) return false;
+  if (cfg.ccTriggerMode !== "high") return false;
+  for (let i = 0; i < 6; i++) {
+    const m = cfg.pedalSwitchMaps[i];
+    if (!m || m.type !== "cc" || m.channel !== 1 || m.number !== 20 + i) return false;
+  }
+  return true;
+}
+
+function applyMvaveChocolatePlusPreset(silent = false) {
+  const cfg = ensurePedalConfigShape();
+
+  // Cancel any active learn wizards
+  quickLearnStep = -1;
+  singleSwitchLearnIdx = -1;
+  learningExprCc = false;
+  S.learningAction = null;
+
+  // 1. 6-button M-VAVE mapping (A-F) -> Momentary Control Change on Channel 1 (CC #20-#25)
+  cfg.pedalSwitchMaps = [
+    { type: "cc", channel: 1, number: 20 },
+    { type: "cc", channel: 1, number: 21 },
+    { type: "cc", channel: 1, number: 22 },
+    { type: "cc", channel: 1, number: 23 },
+    { type: "cc", channel: 1, number: 24 },
+    { type: "cc", channel: 1, number: 25 }
+  ];
+
+  // 2. Momentary trigger threshold (Value >= 64 press, < 64 release for 350ms Tap/Hold & Reverb Throw)
+  cfg.ccTriggerMode = "high";
+
+  // 3. Omni Mode ON + Official Roland AE-20 User Bank MIDI Mode (MSB 85, LSB 0-11, PC 0-49)
+  cfg.omniMode = true;
+  cfg.userBankMidiMode = "official";
+
+  // 4. Active pedal profile -> Hands-Free Gig
+  const prof = PEDAL_PROFILES.handsfree_gig;
+  cfg.activePedalProfile = prof.id;
+  cfg.pedalSlots = [...prof.tap];
+  cfg.pedalHoldSlots = [...prof.hold];
+
+  // 5. Expression Pedal -> CC #11, range 0-127, target 'morph' only if currently 'off'
+  const prevTarget = cfg.exprPedal?.target;
+  cfg.exprPedal = {
+    ...cfg.exprPedal,
+    cc: 11,
+    min: 0,
+    max: 127,
+    target: (!prevTarget || prevTarget === "off") ? "morph" : prevTarget
+  };
+
+  // 6. Persist ONLY MIDI config (leaves setlists, favorites, custom scenes untouched) & refresh UI
+  saveMidiConfig();
+  if (typeof syncU05MidiMode === "function") syncU05MidiMode();
+  renderMidiSettings();
+  if (typeof renderSetlist === "function") renderSetlist();
+  if (typeof renderLibrary === "function") renderLibrary();
+  if (typeof renderFavorites === "function") renderFavorites();
+  if (typeof renderAllScenes === "function") renderAllScenes();
+
+  const badge = document.getElementById("mvavePresetActiveBadge");
+  if (badge) {
+    badge.classList.remove("hidden");
+    badge.classList.add("just-applied");
+    setTimeout(() => badge.classList.remove("just-applied"), 1800);
+  }
+
+  if (!silent) {
+    showToast("⚡ โหลดพรีเซ็ต M-VAVE Chocolate Plus (CC #20–#25 • Hands-Free Gig • Exp CC #11) สำเร็จ!");
+  }
+  return true;
 }
 
 function getActionMeta(key) {
@@ -672,7 +749,12 @@ function renderMvavePedalboard() {
       showToast(`🦶 Expression Pedal → ${e.target.options[e.target.selectedIndex].text}`);
     };
   }
-  if (exprCcLbl) exprCcLbl.textContent = `CC #${cfg.exprPedal.cc ?? 11}`;
+  if (exprCcLbl) {
+    const minV = cfg.exprPedal.min ?? 0;
+    const maxV = cfg.exprPedal.max ?? 127;
+    exprCcLbl.textContent = `CC #${cfg.exprPedal.cc ?? 11} (${minV}–${maxV})`;
+  }
+  if (exprLearnBtn) exprLearnBtn.textContent = learningExprCc ? "✕ ยกเลิก" : "🎯 Learn CC";
   if (exprLearnBtn && !exprLearnBtn.dataset.bound) {
     exprLearnBtn.dataset.bound = "1";
     exprLearnBtn.onclick = async () => {
@@ -684,6 +766,17 @@ function renderMvavePedalboard() {
       exprLearnBtn.textContent = learningExprCc ? "✕ ยกเลิก" : "🎯 Learn CC";
       renderMvavePedalboard();
     };
+  }
+
+  // 1-Click M-VAVE Chocolate Plus (CC #20-#25) Preset Button & Active Status Badge
+  const presetBadge = document.getElementById("mvavePresetActiveBadge");
+  if (presetBadge) {
+    presetBadge.classList.toggle("hidden", !isMvaveCc2025PresetActive(cfg));
+  }
+  const presetBtn = document.getElementById("btnMvaveLoadCc2025Preset");
+  if (presetBtn && !presetBtn.dataset.bound) {
+    presetBtn.dataset.bound = "1";
+    presetBtn.onclick = () => applyMvaveChocolatePlusPreset(false);
   }
 
   // Quick-Learn 4 switches (A-D) & 6 switches (A-F) buttons
@@ -1072,7 +1165,11 @@ function handleMidiInputMessage(port, event) {
   }
 
   if (!isStrictlyAe20 && msg.type === "cc" && msg.number === cfg.exprPedal.cc && cfg.exprPedal.target !== "off") {
-    const pct = Math.round((msg.value / 127) * 100);
+    const minV = Number.isFinite(cfg.exprPedal.min) ? cfg.exprPedal.min : 0;
+    const maxV = Math.max(minV + 1, Number.isFinite(cfg.exprPedal.max) ? cfg.exprPedal.max : 127);
+    const norm01 = Math.max(0, Math.min(1, (msg.value - minV) / (maxV - minV)));
+    const scaledCc = Math.round(norm01 * 127);
+    const pct = Math.round(norm01 * 100);
     lastExprPct = pct;
     const fill = document.getElementById("mvaveExprMeterFill");
     if (fill) fill.style.width = `${pct}%`;
@@ -1081,11 +1178,11 @@ function handleMidiInputMessage(port, event) {
       const sl = document.getElementById("superKnobSlider");
       if (sl) sl.value = String(pct);
     } else if (cfg.exprPedal.target === "wah") {
-      sendSculptCc(74, msg.value);
+      sendSculptCc(74, scaledCc);
     } else if (cfg.exprPedal.target === "reverb") {
-      sendSculptCc(91, msg.value);
+      sendSculptCc(91, scaledCc);
     } else if (cfg.exprPedal.target === "padvol") {
-      setAmbientPadVolumeNorm(msg.value / 127);
+      setAmbientPadVolumeNorm(norm01);
     }
     renderPerformPedalStatusHud(false);
     return;
@@ -2090,4 +2187,4 @@ function setMidiClockBpm(bpm) {
   }
 }
 
-export { applyPedalProfile, captureLiveAe20ToFavorite, cyclePedalProfile, enableAe20LiveSync, executeMappedAction, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, handleMidiInputMessage, initMIDI, liveAe20State, midiClockState, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, renderOnStagePedalStrip, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, sleepMs, startAe20BatteryWatchdog, startMidiClockOut, stopMidiClockOut, sysexEnabled, updateBreathTelemetry, updateOut };
+export { applyMvaveChocolatePlusPreset, applyPedalProfile, captureLiveAe20ToFavorite, cyclePedalProfile, enableAe20LiveSync, executeMappedAction, getDefaultTransposeForScene, getMidiDiagnosticState, handleAe20SysEx, handleMidiInputMessage, initMIDI, isMvaveCc2025PresetActive, liveAe20State, midiClockState, pendingNameResolver, pingAe20SysEx, refreshPorts, renderMidiSettings, renderOnStagePedalStrip, resetBiteDriftAlert, rolandChecksum, scanAe20BankRealTime, sendAe20DT1, sendAe20RQ1, sendAllSoundOffCC120, sendControlChange, sendPanic, sendProgramChange, setMidiClockBpm, sleepMs, startAe20BatteryWatchdog, startMidiClockOut, stopMidiClockOut, sysexEnabled, updateBreathTelemetry, updateOut };

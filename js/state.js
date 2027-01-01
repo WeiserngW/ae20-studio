@@ -133,6 +133,8 @@ const DEFAULT_MIDI_CONFIG = {
   pedalHoldSlots: ["sfxWindChimesDown", "sfxCymbalSwell", "freezeChord", "reverbThrow", "toggleAmbientPad", "nextProfile"],
   exprPedal: {
     cc: 11,
+    min: 0,
+    max: 127,
     target: "off" // "off" | "morph" | "wah" | "reverb" | "padvol"
   },
   mappings: {

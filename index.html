@@ -1207,10 +1207,14 @@
     <div class="panel mvave-chassis" style="margin-bottom:18px;">
       <div class="mvave-head">
         <div>
-          <div class="mvave-brand">🦶 M-VAVE CHOCOLATE PLUS • FULL 6-SWITCH RIG (A–D + E [A+B] + F [C+D] = 12 คำสั่ง!)</div>
+          <div class="mvave-brand" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span>🦶 M-VAVE CHOCOLATE PLUS • FULL 6-SWITCH RIG (A–D + E [A+B] + F [C+D] = 12 คำสั่ง!)</span>
+            <span id="mvavePresetActiveBadge" class="mvave-preset-active-badge hidden">✓ พรีเซ็ต CC #20–#25 ใช้งานอยู่</span>
+          </div>
           <div class="mvave-sub">ครบทุกปุ่มเหมือนสกรีนบนตัวเครื่องจริง! • <strong>[E] = เหยียบ A+B</strong> และ <strong>[F] = เหยียบ C+D</strong> (ทำงานได้ทั้งโหมดเหยียบคู่อัตโนมัติ และโหมดตั้งรหัสแยก E/F 6 ปุ่มจากแอป <em>CubeSuite</em> • กด 🎯 มุมขวาบนของแต่ละปุ่มเพื่อสอนแยกทีละปุ่มได้เลย)</div>
         </div>
         <div class="mvave-head-btns">
+          <button type="button" id="btnMvaveLoadCc2025Preset" class="mvave-preset-btn">⚡ โหลดพรีเซ็ต M-VAVE Chocolate Plus (CC #20–#25)</button>
           <button type="button" id="btnMvaveQuickLearn4">🎯 สอนด่วน 4 ปุ่ม (A→D)</button>
           <button type="button" id="btnMvaveQuickLearn6" class="primary">🎯 สอนครบ 6 ปุ่ม (A→F)</button>
         </div>

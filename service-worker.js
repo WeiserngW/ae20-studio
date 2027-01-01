@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'ae20-studio-v97';
+const CACHE_VERSION = 'ae20-studio-v98';
 const FONT_CACHE = 'ae20-fonts-v1';
 
 const APP_SHELL = [
