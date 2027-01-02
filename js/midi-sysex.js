@@ -51,8 +51,8 @@ function sendProgramChange(scene) {
   S.selectedOut.send([0xB0 + chOffset, 0x00, scene.msb]);
   S.selectedOut.send([0xB0 + chOffset, 0x20, scene.lsb]);
   S.selectedOut.send([0xC0 + chOffset, scene.pc]);
-  if (sysexEnabled && typeof requestAe20MasterFxLevels === "function") {
-    setTimeout(() => requestAe20MasterFxLevels(), 90);
+  if (sysexEnabled && typeof requestAe20MasterFxLevels === "function" && !document.body.classList.contains("perform-mode")) {
+    setTimeout(() => requestAe20MasterFxLevels(), 180);
   }
   if (sysexEnabled && typeof scheduleAutoEditorSync === "function") {
     scheduleAutoEditorSync();
@@ -1199,8 +1199,8 @@ function handleMidiInputMessage(port, event) {
     } else if (cmdRaw === 0xC0) {
       liveAe20State.pc = d1;
       updateLiveAe20Bar();
-      if (sysexEnabled) {
-        setTimeout(() => requestAe20SceneName(), 35);
+      if (sysexEnabled && !document.body.classList.contains("perform-mode")) {
+        setTimeout(() => requestAe20SceneName(), 60);
         scheduleAutoEditorSync();
       }
     } else if (cmdRaw === 0xB0 && d1 !== 2 && d1 !== 11) {

@@ -1802,8 +1802,9 @@ let autoEditorSyncTimer = null;
 function scheduleAutoEditorSync() {
   if (!S.selectedOut || !sysexEnabled || pendingNameResolver) return;
   const edView = document.getElementById("view-editor");
-  const isPerform = document.body.classList.contains("perform-mode");
-  if (!isPerform && (!edView || edView.classList.contains("hidden"))) return;
+  // Skip full-scene SysEx dump during live Perform Mode so BLE MIDI stays 100% glitch-free
+  if (document.body.classList.contains("perform-mode")) return;
+  if (!edView || edView.classList.contains("hidden")) return;
   clearTimeout(autoEditorSyncTimer);
   autoEditorSyncTimer = setTimeout(() => {
     readFullSceneFromAe20(true);

@@ -212,10 +212,7 @@ function startVisualBpm(bpm) {
   }
   S.activeBpm = cleanBpm;
   setMidiClockBpm(cleanBpm);
-  // Auto-start 24-PPQN MIDI Clock Out when AE-20 is connected so Delay locks to tapped tempo effortlessly
-  if (S.selectedOut && !midiClockState.enabled) {
-    startMidiClockOut(cleanBpm);
-  }
+  // Keep BLE MIDI congestion-free: only send 24-PPQN 0xF8 Clock Out when user explicitly toggles Clock Out ON
   syncAllTapBpmLabels(`${cleanBpm} BPM`);
   const intervalMs = Math.round(60000 / cleanBpm);
   const holdMs = Math.min(130, Math.round(intervalMs * 0.35));
@@ -808,7 +805,7 @@ function bindEvents() {
   });
 
   document.getElementById("btnResetLiveCC").onclick = () => {
-    const defaults = { 7: 100, 91: 40, 93: 20, 74: 64, 5: 0 };
+    const defaults = { 7: 100, 91: 18, 93: 14, 74: 64, 5: 0 };
     document.querySelectorAll(".cc-slider").forEach((slider) => {
       const cc = parseInt(slider.dataset.cc, 10);
       const val = defaults[cc] ?? 64;
@@ -3070,31 +3067,34 @@ function initPreGigSelfTest() {
 // Phase 4: Precision MIDI Clock Out UI + Fast Live Sound Sculptor
 // ============================================================================
 const SCULPT_XY_PRESETS = {
-  tone_space:   { label: "Tone × Space", xCc: 74, xName: "Cutoff",    yCc: 91, yName: "Reverb",    xDef: 64, yDef: 40 },
+  tone_space:   { label: "Tone × Space", xCc: 74, xName: "Cutoff",    yCc: 91, yName: "Reverb",    xDef: 64, yDef: 18 },
   filter_bite:  { label: "Filter Bite",  xCc: 74, xName: "Cutoff",    yCc: 71, yName: "Resonance", xDef: 64, yDef: 64 },
   articulation: { label: "Articulation", xCc: 73, xName: "Attack",    yCc: 72, yName: "Release",   xDef: 64, yDef: 64 },
   vibrato:      { label: "Vibrato",      xCc: 77, xName: "Vib Depth", yCc: 76, yName: "Vib Rate",  xDef: 64, yDef: 64 }
 };
 
 const STAGE_FIX_MACROS = {
-  cut:  { label: "Cut Mix",       ccs: [[74, 82], [73, 52], [91, 28]] },
-  warm: { label: "Warm / Smooth", ccs: [[74, 48], [72, 76], [93, 45]] },
-  dry:  { label: "Dry Stage",     ccs: [[91, 0],  [93, 0]] },
-  solo: { label: "Big Solo",      ccs: [[91, 92], [65, 127], [5, 38]] },
-  flat: { label: "Flat Reset",    ccs: [[71, 64], [72, 64], [73, 64], [74, 64], [75, 64], [76, 64], [77, 64], [78, 64], [65, 0], [5, 0], [91, 40], [93, 20]] }
+  cut:  { label: "Cut Mix",       ccs: [[74, 82], [73, 52], [91, 14]] },
+  warm: { label: "Warm / Smooth", ccs: [[74, 48], [72, 76], [93, 35]] },
+  dry:  { label: "Dry Stage",     ccs: [[91, 0],  [93, 0],  [94, 0]] },
+  solo: { label: "Big Solo",      ccs: [[91, 86], [65, 127], [5, 38]] },
+  flat: { label: "Flat Reset",    ccs: [[71, 64], [72, 64], [73, 64], [74, 64], [75, 64], [76, 64], [77, 64], [78, 64], [65, 0], [5, 0], [91, 18], [93, 14], [94, 0]] }
 };
 
 const liveSculptState = {
   presetKey: "tone_space",
   springBack: false,
   xVal: 64,
-  yVal: 40,
-  ccMemory: { 5: 0, 11: 100, 65: 0, 68: 0, 71: 64, 72: 64, 73: 64, 74: 64, 76: 64, 77: 64, 91: 40, 93: 20 },
+  yVal: 18,
+  ccMemory: { 5: 0, 11: 100, 65: 0, 68: 0, 71: 64, 72: 64, 73: 64, 74: 64, 76: 64, 77: 64, 91: 18, 93: 14, 94: 0 },
   soloBoostOn: false,
   reverbThrowOn: false,
   comboLatchOn: false,
   preBoostExpr: 100,
-  preThrowRev: 40,
+  preThrowRev: 18,
+  preThrowDly: 0,
+  preThrowSysRevSw: 1,
+  preThrowSysRevLvl: 18,
   activeMacro: null
 };
 
@@ -3360,17 +3360,8 @@ function initLiveSoundSculptor() {
 
   bindMomentary(
     "btnMomRevThrow",
-    () => {
-      liveSculptState.preThrowRev = liveSculptState.ccMemory[91] ?? 40;
-      liveSculptState.reverbThrowOn = true;
-      sendSculptCc(91, 115);
-      bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
-    },
-    () => {
-      liveSculptState.reverbThrowOn = false;
-      sendSculptCc(91, liveSculptState.preThrowRev);
-      bus.dispatchEvent(new CustomEvent("pedal:status-sync"));
-    }
+    () => setPedalReverbThrow(true, true),
+    () => setPedalReverbThrow(false, true)
   );
   bindMomentary(
     "btnMomPorta",
@@ -3409,17 +3400,43 @@ function setPedalReverbThrow(active, silent = false) {
   const revBtn = document.getElementById("btnMomRevThrow");
   if (active) {
     if (!liveSculptState.reverbThrowOn) {
-      liveSculptState.preThrowRev = liveSculptState.ccMemory[91] ?? 40;
+      liveSculptState.preThrowRev = liveSculptState.ccMemory[91] ?? 18;
+      liveSculptState.preThrowDly = liveSculptState.ccMemory[94] ?? 0;
+      liveSculptState.preThrowSysRevSw = S.editorState?.fx?.reverb?.sw ?? 1;
+      liveSculptState.preThrowSysRevLvl = S.editorState?.fx?.reverb?.level ?? liveSculptState.preThrowRev;
     }
     liveSculptState.reverbThrowOn = true;
-    sendSculptCc(91, 115);
+    // Dramatic Hall Throw: CC#91 -> 127 + Delay Throw CC#94 -> 72 + AE-20 Master Reverb SysEx -> 127
+    sendSculptCc(91, 127);
+    sendSculptCc(94, 72);
+    if (S.editorState?.fx?.reverb) {
+      S.editorState.fx.reverb.sw = 1;
+      S.editorState.fx.reverb.level = 127;
+    }
+    if (sysexEnabled) {
+      sendAe20DT1([0x01, 0x00, 0x72, 0x00], [1]);
+      sendAe20DT1([0x01, 0x00, 0x72, 0x02], [127]);
+    }
     if (revBtn) revBtn.classList.add("held");
-    if (!silent) showToast("🌊 Reverb Throw: ON (CC#91 → 115)");
+    if (typeof renderMasterFxUI === "function") renderMasterFxUI();
+    if (!silent) showToast("🌊 Reverb Throw: ON (Hall 127 + Delay 72!)");
   } else {
     if (liveSculptState.reverbThrowOn) {
       liveSculptState.reverbThrowOn = false;
-      sendSculptCc(91, liveSculptState.preThrowRev);
-      if (!silent) showToast(`🌊 Reverb Throw: OFF (คืนค่า CC#91 = ${liveSculptState.preThrowRev})`);
+      const restoreRev = liveSculptState.preThrowRev ?? 18;
+      const restoreDly = liveSculptState.preThrowDly ?? 0;
+      sendSculptCc(91, restoreRev);
+      sendSculptCc(94, restoreDly);
+      if (S.editorState?.fx?.reverb) {
+        S.editorState.fx.reverb.sw = liveSculptState.preThrowSysRevSw ?? 1;
+        S.editorState.fx.reverb.level = liveSculptState.preThrowSysRevLvl ?? restoreRev;
+      }
+      if (sysexEnabled) {
+        sendAe20DT1([0x01, 0x00, 0x72, 0x00], [liveSculptState.preThrowSysRevSw ?? 1]);
+        sendAe20DT1([0x01, 0x00, 0x72, 0x02], [liveSculptState.preThrowSysRevLvl ?? restoreRev]);
+      }
+      if (typeof renderMasterFxUI === "function") renderMasterFxUI();
+      if (!silent) showToast(`🌊 Reverb Throw: OFF (คืนค่า Reverb ${restoreRev})`);
     }
     if (revBtn) revBtn.classList.remove("held");
   }
