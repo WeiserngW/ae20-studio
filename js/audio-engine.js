@@ -1028,25 +1028,60 @@ const smartHarmState = {
   lastActiveMode: "close4",
   keyRoot: 0,        // 0=C .. 11=B
   scale: "major",    // "major" | "minor" | "dorian"
-  lastSemis: [0, null, null, null]
+  lastSemis: [0, null, null, null],
+  savedParts: null,  // snapshot of original Scene Parts (sw, coarse) before Harmonizer turned ON
+  lastSysexTs: 0
 };
+
+function snapshotScenePartsForHarm() {
+  if (smartHarmState.savedParts) return;
+  smartHarmState.savedParts = (S.editorState?.parts || []).slice(0, 4).map((p) => ({
+    sw: p ? (p.sw ?? 0) : 0,
+    coarse: p ? (p.coarse ?? 0) : 0
+  }));
+}
+
+function restoreScenePartsAfterHarm() {
+  if (!smartHarmState.savedParts) {
+    // Fallback if toggled off without prior snapshot
+    sendSmartHarmOffsets([0, null, null, null], true);
+    for (let p = 1; p < 4; p++) {
+      if (S.editorState.parts[p]) S.editorState.parts[p].coarse = 0;
+      if (S.selectedOut && sysexEnabled) sendAe20DT1([0x01, 0x00, 0x30 + p, 0x16], [64]);
+    }
+    return;
+  }
+  for (let p = 0; p < 4; p++) {
+    const orig = smartHarmState.savedParts[p] || { sw: p === 0 ? 1 : 0, coarse: 0 };
+    const clamped = Math.max(-48, Math.min(48, orig.coarse));
+    if (S.editorState.parts[p]) {
+      S.editorState.parts[p].sw = orig.sw;
+      S.editorState.parts[p].coarse = clamped;
+    }
+    if (S.selectedOut && sysexEnabled) {
+      const base = 0x30 + p;
+      sendAe20DT1([0x01, 0x00, base, 0x01], [orig.sw ? 1 : 0]);
+      sendAe20DT1([0x01, 0x00, base, 0x16], [64 + clamped]);
+    }
+  }
+  smartHarmState.savedParts = null;
+  smartHarmState.lastSemis = [0, null, null, null];
+}
 
 function computeDiatonicOffset(concertMidi, keyRoot, scaleArr, stepDelta) {
   if (stepDelta === null || stepDelta === undefined) return null;
   if (stepDelta === 0) return 0;
   const rel = ((concertMidi - keyRoot) % 12 + 12) % 12;
-  // Find closest scale degree (0..6)
-  let bestDeg = 0;
-  let bestDist = 99;
-  for (let i = 0; i < 7; i++) {
-    const d = Math.abs(scaleArr[i] - rel);
-    const wrapD = Math.min(d, 12 - d);
-    if (wrapD < bestDist) {
-      bestDist = wrapD;
-      bestDeg = i;
-    }
+  // Exact scale match first; if chromatic passing note, use safe parallel interval (prevents wild pitch jumps!)
+  const exactDeg = scaleArr.indexOf(rel);
+  if (exactDeg === -1) {
+    if (stepDelta === -2) return -3;      // minor 3rd parallel
+    if (stepDelta === -4) return -7;      // perfect 5th
+    if (stepDelta === -7) return -12;     // octave
+    if (stepDelta === -9) return -15;     // 10th below
+    return Math.round((stepDelta / 7) * 12);
   }
-  const targetDegRaw = bestDeg + stepDelta;
+  const targetDegRaw = exactDeg + stepDelta;
   const octShift = Math.floor(targetDegRaw / 7);
   const targetDeg = ((targetDegRaw % 7) + 7) % 7;
   const targetRel = scaleArr[targetDeg] + octShift * 12;
@@ -1083,15 +1118,27 @@ function onSmartHarmonizerNote(midiNote) {
   if (smartHarmState.mode === "off") return;
   const def = SHARM_MODES[smartHarmState.mode];
   if (!def) return;
-  const concertMidi = Math.max(0, Math.min(127, midiNote + (S.currentTranspose || 0)));
-
-  let semis;
-  if (def.type === "diatonic") {
-    const scaleArr = SHARM_SCALES[smartHarmState.scale] || SHARM_SCALES.major;
-    semis = def.steps.map((st) => computeDiatonicOffset(concertMidi, smartHarmState.keyRoot, scaleArr, st));
-  } else {
-    semis = def.semis;
+  // Fixed/Universal voicings never need live per-note SysEx updates (0ms lag, zero pitch glitches!)
+  if (def.type === "fixed") {
+    const lbl = document.getElementById("sharmLiveVoices");
+    if (lbl) {
+      const notes = def.semis
+        .filter((s) => s !== null && s !== undefined)
+        .map((s) => midiNumToName(Math.max(0, Math.min(127, midiNote + s))));
+      lbl.textContent = notes.join(" • ");
+    }
+    return;
   }
+
+  // Throttle diatonic per-note SysEx over BLE MIDI (35ms min gap) so fast runs stay smooth & glitch-free
+  const nowTs = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (nowTs - smartHarmState.lastSysexTs < 35) return;
+  smartHarmState.lastSysexTs = nowTs;
+
+  // Use raw MIDI note from AE-20 directly (avoids double-transpose offset bugs!)
+  const concertMidi = Math.max(0, Math.min(127, midiNote));
+  const scaleArr = SHARM_SCALES[smartHarmState.scale] || SHARM_SCALES.major;
+  const semis = def.steps.map((st) => computeDiatonicOffset(concertMidi, smartHarmState.keyRoot, scaleArr, st));
 
   sendSmartHarmOffsets(semis, false);
 
@@ -1106,6 +1153,7 @@ function onSmartHarmonizerNote(midiNote) {
 }
 
 function setSmartHarmMode(modeId) {
+  const prevMode = smartHarmState.mode;
   if (modeId && modeId !== "off" && SHARM_MODES[modeId]) {
     smartHarmState.lastActiveMode = modeId;
   }
@@ -1113,20 +1161,21 @@ function setSmartHarmMode(modeId) {
   const def = SHARM_MODES[modeId];
 
   if (modeId === "off" || !def) {
-    // Reset to Solo (Part 1 = 0, Parts 2-4 off & coarse reset to 0)
-    sendSmartHarmOffsets([0, null, null, null], true);
-    for (let p = 1; p < 4; p++) {
-      if (S.editorState.parts[p]) S.editorState.parts[p].coarse = 0;
-      if (S.selectedOut && sysexEnabled) sendAe20DT1([0x01, 0x00, 0x30 + p, 0x16], [64]);
-    }
+    restoreScenePartsAfterHarm();
     updateSmartHarmUI();
-    showToast("🎺 Smart Harmonizer → ปิด (Solo)");
+    renderMixerConsole();
+    showToast("🎺 Smart Harmonizer → ปิด (คืนค่าเสียงเดิมครบทุก Part)");
     return;
+  }
+
+  // Snapshot original Scene Parts on OFF -> ON transition
+  if (prevMode === "off") {
+    snapshotScenePartsForHarm();
   }
 
   if (def.type === "fixed") {
     sendSmartHarmOffsets(def.semis, true);
-    showToast(`⚡ Universal Voicing → ${def.label} (ใช้ได้ทุกคอร์ด!)`);
+    showToast(`⚡ Universal Voicing → ${def.label} (นิ่ง 0ms • ใช้ได้ทุกคอร์ด!)`);
   } else {
     // Prepare all active parts immediately using root note of the chosen key
     const scaleArr = SHARM_SCALES[smartHarmState.scale] || SHARM_SCALES.major;
